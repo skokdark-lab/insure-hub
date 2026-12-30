@@ -3,6 +3,29 @@ import { fmtDateTh, fmtMoney, num, todayIso } from './math';
 
 const FONT = '"IBM Plex Sans Thai", "Noto Sans Thai", "Sarabun", system-ui, sans-serif';
 
+let cachedLogo: HTMLImageElement | null | undefined = undefined;
+function loadBrandLogo(): Promise<HTMLImageElement | null> {
+  if (cachedLogo !== undefined) return Promise.resolve(cachedLogo);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => { cachedLogo = img; resolve(img); };
+    img.onerror = () => { cachedLogo = null; resolve(null); };
+    img.src = '/logo.jpg';
+  });
+}
+
+function drawLogoBox(ctx: CanvasRenderingContext2D, img: HTMLImageElement | null, x: number, y: number, size: number) {
+  drawNeoBox(ctx, x, y, size, size, '#FFFFFF', 4, 3);
+  if (!img) return;
+  const pad = 6;
+  const avail = size - pad * 2;
+  const scale = Math.min(avail / img.width, avail / img.height);
+  const dw = img.width * scale;
+  const dh = img.height * scale;
+  ctx.drawImage(img, x + (size - dw) / 2, y + (size - dh) / 2, dw, dh);
+}
+
 function drawNeoBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, fill: string, shadow = 5, lw = 3) {
   if (shadow > 0) {
     ctx.fillStyle = '#111111';
@@ -15,7 +38,8 @@ function drawNeoBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: numb
   ctx.strokeRect(x, y, w, h);
 }
 
-export function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettings): HTMLCanvasElement {
+export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettings): Promise<HTMLCanvasElement> {
+  const logo = await loadBrandLogo();
   const plans = draft.plans.filter((p) => p.co || num(p.prem) > 0);
   const count = Math.max(1, plans.length);
   const W = 1080;
@@ -45,14 +69,15 @@ export function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettings): H
   for (let gx = 20; gx < W; gx += 24) for (let gy = 20; gy < H; gy += 24) ctx.fillRect(gx, gy, 2, 2);
 
   drawNeoBox(ctx, 36, 30, W - 72, 128, '#FFE14D', 6, 4);
+  drawLogoBox(ctx, logo, 54, 44, 100);
   ctx.fillStyle = '#111';
-  ctx.fillRect(60, 52, 210, 30);
+  ctx.fillRect(172, 52, 210, 30);
   ctx.fillStyle = '#FFE14D';
   ctx.font = `800 15px ${FONT}`;
-  ctx.fillText('ใบเสนอราคา / QUOTATION', 74, 72);
+  ctx.fillText('ใบเสนอราคา / QUOTATION', 186, 72);
   ctx.fillStyle = '#111';
-  ctx.font = `800 34px ${FONT}`;
-  ctx.fillText('ตอบโจทย์ประกันภัย (INSURE-HUB)', 60, 118);
+  ctx.font = `800 32px ${FONT}`;
+  ctx.fillText('ตอบโจทย์ประกันภัย (INSURE-HUB)', 172, 118);
   ctx.font = `700 18px ${FONT}`;
   ctx.textAlign = 'right';
   ctx.fillText(`เสนอวันที่: ${fmtDateTh(todayIso())}`, W - 62, 82);
@@ -127,7 +152,8 @@ export function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettings): H
   return canvas;
 }
 
-export function drawBillingCanvas(bill: BillingPayload, settings: AppSettings): HTMLCanvasElement {
+export async function drawBillingCanvas(bill: BillingPayload, settings: AppSettings): Promise<HTMLCanvasElement> {
+  const logo = await loadBrandLogo();
   const items = bill.items || [];
   const W = 960;
   const H = 430 + Math.max(1, items.length) * 58 + 210;
@@ -139,9 +165,10 @@ export function drawBillingCanvas(bill: BillingPayload, settings: AppSettings): 
   ctx.fillStyle = '#FFFDF5';
   ctx.fillRect(0, 0, W, H);
   drawNeoBox(ctx, 36, 30, W - 72, 122, '#FF9F43', 6, 4);
-  ctx.fillStyle = '#111'; ctx.fillRect(60, 50, 210, 28);
-  ctx.fillStyle = '#FFE14D'; ctx.font = `800 14px ${FONT}`; ctx.fillText('ใบวางบิล / BILLING NOTE', 74, 70);
-  ctx.fillStyle = '#111'; ctx.font = `800 32px ${FONT}`; ctx.fillText('ตอบโจทย์ประกันภัย', 60, 118);
+  drawLogoBox(ctx, logo, 54, 42, 98);
+  ctx.fillStyle = '#111'; ctx.fillRect(172, 50, 210, 28);
+  ctx.fillStyle = '#FFE14D'; ctx.font = `800 14px ${FONT}`; ctx.fillText('ใบวางบิล / BILLING NOTE', 186, 70);
+  ctx.fillStyle = '#111'; ctx.font = `800 32px ${FONT}`; ctx.fillText('ตอบโจทย์ประกันภัย', 172, 118);
   ctx.textAlign = 'right';
   ctx.font = `800 20px ${FONT}`; ctx.fillText(`เลขที่: ${bill.billNo}`, W - 60, 82);
   ctx.font = `700 17px ${FONT}`; ctx.fillText(`วันที่: ${fmtDateTh(bill.date)}`, W - 60, 114);

@@ -21,6 +21,11 @@ data/
 *.jpeg
 *.webp
 
+# Allow app branding assets
+!public/logo.jpg
+!public/icon-192.png
+!public/icon-512.png
+
 # OS & editor files
 .DS_Store
 Thumbs.db

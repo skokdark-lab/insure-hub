@@ -111,8 +111,8 @@ export const BillingTab: React.FC<{
     };
   }
 
-  function showCanvas(bill: BillingPayload) {
-    const canvas = drawBillingCanvas(bill, settings);
+  async function showCanvas(bill: BillingPayload) {
+    const canvas = await drawBillingCanvas(bill, settings);
     setPreviewBill({ bill, url: canvas.toDataURL('image/png'), canvas });
   }
 
@@ -155,7 +155,7 @@ export const BillingTab: React.FC<{
       }
       onToast(`บันทึกประวัติใบวางบิล ${bill.billNo} เรียบร้อย`, 'ok');
       await onSavedBill();
-      showCanvas(bill);
+      await showCanvas(bill);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'บันทึกใบวางบิลไม่สำเร็จ', 'err');
     } finally {

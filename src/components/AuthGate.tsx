@@ -13,7 +13,7 @@ export const AuthGate: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) =
       <div className="auth-screen">
         <div className="card auth-card card-cream">
           <div className="brand mb-12">
-            <div className="brand-badge">IH</div>
+            <img src="/logo.jpg" alt="ตอบโจทย์ประกันภัย" className="brand-logo" />
             <div>
               <div className="brand-title">ตอบโจทย์ประกันภัย (INSURE-HUB)</div>
               <div className="brand-sub">ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase</div>
@@ -60,8 +60,10 @@ export const AuthGate: React.FC<{ onSignedIn: () => void }> = ({ onSignedIn }) =
   return (
     <div className="auth-screen">
       <div className="card auth-card" style={{ boxShadow: '8px 8px 0 #111' }}>
-        <div className="brand mb-12">
-          <div className="brand-badge">IH</div>
+        <div className="auth-logo-wrap">
+          <img src="/logo.jpg" alt="ตอบโจทย์ประกันภัย" className="auth-logo" />
+        </div>
+        <div className="brand mb-12" style={{ justifyContent: 'center', textAlign: 'center' }}>
           <div>
             <div className="brand-title">ตอบโจทย์ประกันภัย</div>
             <div className="brand-sub">ระบบส่วนตัว • ป้องกันด้วย Supabase Auth + RLS</div>

@@ -114,8 +114,8 @@ export const CompareTab: React.FC<{
       .catch(() => onToast('คัดลอกอัตโนมัติไม่สำเร็จ', 'err'));
   }
 
-  function handleExportPng() {
-    const canvas = drawQuotationCanvas(draft, settings);
+  async function handleExportPng() {
+    const canvas = await drawQuotationCanvas(draft, settings);
     setPreviewCanvas(canvas);
     setPreviewUrl(canvas.toDataURL('image/png'));
   }

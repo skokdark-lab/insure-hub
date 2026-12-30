@@ -518,7 +518,7 @@ export default function App() {
       <header className="app-header">
         <div className="header-inner">
           <div className="brand">
-            <div className="brand-badge">IH</div>
+            <img src="/logo.jpg" alt="ตอบโจทย์ประกันภัย" className="brand-logo" />
             <div className="brand-text">
               <div className="brand-title">ตอบโจทย์ประกันภัย</div>
               <div className="brand-sub">
@@ -573,8 +573,13 @@ export default function App() {
         {tab === 'home' && (
           <div>
             <div className="hero">
-              <span className="hero-tag">INSURE-HUB • CLOUD SYNC (SUPABASE)</span>
-              <h1>ศูนย์บริหารงานประกันภัยครบวงจร</h1>
+              <div className="hero-head">
+                <img src="/logo.jpg" alt="ตอบโจทย์ประกันภัย" className="hero-logo" />
+                <div>
+                  <span className="hero-tag" style={{ marginBottom: 6 }}>INSURE-HUB • CLOUD SYNC (SUPABASE)</span>
+                  <h1 style={{ margin: 0 }}>ศูนย์บริหารงานประกันภัยครบวงจร</h1>
+                </div>
+              </div>
               <p>จัดการกรมธรรม์รถยนต์ พ.ร.บ. และอัคคีภัย ซิงค์สดข้ามมือถือ-คอม เก็บเอกสารแนบแบบ Private พร้อมออกใบเสนอราคาและใบวางบิล PNG</p>
               <div className="hero-ctas">
                 <button className="btn btn-lg btn-yellow" type="button" onClick={() => { setEditTarget(null); setFormOpen(true); }}>

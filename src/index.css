@@ -65,6 +65,27 @@ body {
   gap: 10px;
 }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.brand-logo {
+  width: 44px; height: 44px; flex: 0 0 44px;
+  background: #FFFFFF; border: var(--border); box-shadow: var(--shadow-sm);
+  object-fit: contain; padding: 2px; display: block;
+}
+.hero-head {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 10px;
+}
+.hero-logo {
+  width: 76px; height: 76px; flex: 0 0 76px;
+  background: #FFFFFF; border: var(--border); box-shadow: var(--shadow-sm);
+  object-fit: contain; padding: 4px; display: block;
+}
+.auth-logo-wrap {
+  display: flex; justify-content: center; margin-bottom: 14px;
+}
+.auth-logo {
+  width: 92px; height: 92px;
+  background: #FFFFFF; border: var(--border); box-shadow: var(--shadow);
+  object-fit: contain; padding: 4px; display: block;
+}
 .brand-badge {
   width: 42px; height: 42px; flex: 0 0 42px;
   background: var(--cyan); border: var(--border); box-shadow: var(--shadow-sm);

@@ -245,7 +245,7 @@ export const SettingsTab: React.FC<{
 
       {/* Backup / Migration */}
       <div className="card">
-        <div className="section-title"><span>💾 สำรองข้อมูล นำเข้า JSON เดิม และส่งออก CSV</span></div>
+        <div className="section-title"><span>💾 สำรองข้อมูล นำเข้า CSV / JSON และส่งออก</span></div>
         <div className="flex-gap">
           <button className="btn btn-mint" type="button" onClick={handleBackupJson}>⬇ สำรองข้อมูล JSON</button>
           <label className="btn btn-orange" style={{ cursor: 'pointer' }}>

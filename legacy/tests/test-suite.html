@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INSURE-HUB — Automated Regression Test Suite</title>
+  <link rel="stylesheet" href="../styles.css" />
+  <style>
+    body { padding-bottom: 40px; }
+    .test-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 12px;
+      border: 2px solid #111;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    .test-row.pass { background: #D7FFEA; }
+    .test-row.fail { background: #FFD6DC; }
+    .test-detail { font-size: 12.5px; color: #333; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">QA</div>
+        <div class="brand-text">
+          <div class="brand-title">ชุดทดสอบอัตโนมัติ (Phase 0 Regression Suite)</div>
+          <div class="brand-sub">รันบนเบราว์เซอร์ได้ทันทีโดยไม่ต้องติดตั้ง Node.js</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <a class="btn btn-sm btn-cyan" href="../index.html">← กลับหน้าแอป</a>
+        <button class="btn btn-sm btn-yellow" id="btnRerun" type="button">▶ รันซ้ำ</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card card-cream" id="summaryBox">กำลังเริ่มทดสอบ...</div>
+    <div id="resultsBox"></div>
+  </main>
+
+  <script src="../js/core.js"></script>
+  <script src="../js/charts-canvas.js"></script>
+  <script src="../js/demo-data.js"></script>
+  <script>
+    (function () {
+      var C = window.IHCore;
+      var V = window.IHVisuals;
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || 'Assertion failed');
+      }
+
+      function assertEq(actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error((msg || 'Mismatch') + ' — expected: ' + JSON.stringify(expected) + ', actual: ' + JSON.stringify(actual));
+        }
+      }
+
+      function withIsolatedStorage(fn) {
+        var backup = {};
+        Object.keys(C.KEYS).forEach(function (k) {
+          var key = C.KEYS[k];
+          backup[key] = localStorage.getItem(key);
+          localStorage.removeItem(key);
+        });
+        try {
+          fn();
+        } finally {
+          Object.keys(C.KEYS).forEach(function (k) {
+            var key = C.KEYS[k];
+            if (backup[key] === null) localStorage.removeItem(key);
+            else localStorage.setItem(key, backup[key]);
+          });
+        }
+      }
+
+      var tests = [
+        {
+          name: '1. คำนวณอากร 0.4% ปัดขึ้น + VAT 7% + ชำระบริษัท',
+          run: function () {
+            var res = C.calcStampAndVat(1000);
+            assertEq(res.stamp, 4, 'อากร 1000 * 0.004 = 4');
+            assertEq(res.vat, 70.28, 'VAT (1000+4)*0.07 = 70.28');
+            assertEq(res.prem, 1074.28, 'รวม = 1074.28');
+
+            var resCeil = C.calcStampAndVat(1001);
+            assertEq(resCeil.stamp, 5, 'อากร 1001 * 0.004 = 4.004 ปัดขึ้นเป็น 5');
+
+            var pay = C.calcPayCompany(1074.28, 1000, 15);
+            assertEq(pay.commAmt, 150, 'ค่าคอม 15% จากเบี้ยสุทธิ 1000 = 150');
+            assertEq(pay.payco, 924.28, 'ชำระบริษัท = 1074.28 - 150 = 924.28');
+          }
+        },
+        {
+          name: '2. Safe Edit Merge ไม่ทำลิงก์ pair/prev/next/renew/docs หาย',
+          run: function () {
+            var orig = C.normalizePolicy({
+              id: 'p_orig',
+              name: 'ลูกค้า A',
+              pno: 'DV-001',
+              pair: 'prb_1',
+              prev: 'old_1',
+              next: 'new_1',
+              renew: { date: '2026-01-01', note: 'ต่อแล้ว' },
+              docs: { policy: { name: 'doc.jpg', size: 1200 }, idcard: { name: 'id.jpg', size: 900 } },
+              u: 1000
+            });
+            var updated = C.safeMergePolicy(orig, { name: 'ลูกค้า A แก้ชื่อ', docs: { slip: { name: 'slip.jpg', size: 500 } } });
+            assertEq(updated.name, 'ลูกค้า A แก้ชื่อ', 'ชื่อต้องอัปเดต');
+            assertEq(updated.pair, 'prb_1', 'pair ต้องอยู่ครบ');
+            assertEq(updated.prev, 'old_1', 'prev ต้องอยู่ครบ');
+            assertEq(updated.next, 'new_1', 'next ต้องอยู่ครบ');
+            assert(updated.renew && updated.renew.note === 'ต่อแล้ว', 'renew ต้องอยู่ครบ');
+            assert(updated.docs.policy && updated.docs.idcard && updated.docs.slip, 'docs เดิม + ใหม่ต้องอยู่ครบ');
+            assert(updated.u > orig.u, 'timestamp u ต้องเพิ่มขึ้นเสมอ');
+          }
+        },
+        {
+          name: '3. ชำระบางส่วน + ยกเลิกรายการชำระ (Void) + Legacy Migration',
+          run: function () {
+            var p = C.normalizePolicy({ id: 'p_pay', prem: 10000, disc: 500, paid: false, payments: [] });
+            var s0 = C.calcPaymentSummary(p);
+            assertEq(s0.netDue, 9500, 'ยอดสุทธิหลังส่วนลด = 9500');
+            assertEq(s0.status, 'unpaid', 'สถานะเริ่มต้น = unpaid');
+
+            p.payments.push({ id: 'pay1', amt: 4000, method: 'โอน', date: '2026-12-01', voided: false });
+            var s1 = C.calcPaymentSummary(p);
+            assertEq(s1.status, 'partial', 'จ่าย 4000 จาก 9500 = partial');
+            assertEq(s1.remaining, 5500, 'คงเหลือ = 5500');
+
+            p.payments.push({ id: 'pay2', amt: 5500, method: 'โอน', date: '2026-12-15', voided: false });
+            var s2 = C.calcPaymentSummary(p);
+            assertEq(s2.status, 'paid', 'จ่ายครบ 9500 = paid');
+            assertEq(s2.remaining, 0, 'คงเหลือ = 0');
+
+            p.payments[1].voided = true;
+            var s3 = C.calcPaymentSummary(p);
+            assertEq(s3.status, 'partial', 'หลังยกเลิกรายการที่ 2 ต้องกลับมาเป็น partial');
+            assertEq(s3.remaining, 5500, 'ยอดคงเหลือต้องกลับมาเป็น 5500');
+
+            // Legacy migration (no payments array, paid: true)
+            var leg = C.normalizePolicy({ id: 'p_leg', prem: 5000, paid: true, ccd: '2026-05-01', cca: 5000 });
+            assertEq(leg.payments.length, 1, 'legacy paid ต้องถูกแปลงเข้า payments[0]');
+            assertEq(C.calcPaymentSummary(leg).status, 'paid', 'legacy status = paid');
+          }
+        },
+        {
+          name: '4. Monotonic Clock Skew + Two-Device LWW Sync Merge',
+          run: function () {
+            var futureU = Date.now() + 9999999; // จำลองเครื่อง A นาฬิกาเร็วกว่าปัจจุบันมาก
+            var local = [
+              C.normalizePolicy({ id: 'sync_1', name: 'เดิม A', u: futureU }),
+              C.normalizePolicy({ id: 'sync_2', name: 'เครื่องเราใหม่', u: 500 })
+            ];
+            var updatedA = C.safeMergePolicy(local[0], { name: 'แก้ใหม่ชนะแน่' });
+            assert(updatedA.u > futureU, 'safeMergePolicy ต้องตั้ง u > prevU แม้นาฬิกาเครื่องช้ากว่า');
+
+            var remote = [
+              C.normalizePolicy({ id: 'sync_1', name: 'ของเก่าเครื่องอื่น', u: futureU }),
+              C.normalizePolicy({ id: 'sync_2', name: 'ของเก่ากว่า', u: 400 }),
+              C.normalizePolicy({ id: 'sync_3', name: 'เพิ่มจากเครื่องสอง', u: 100 })
+            ];
+            var res = C.mergePolicyArrays([updatedA, local[1]], remote);
+            var byId = {};
+            res.list.forEach(function (x) { byId[x.id] = x; });
+            assertEq(byId.sync_1.name, 'แก้ใหม่ชนะแน่', 'ข้อมูลใหม่ที่ u สูงกว่าต้องชนะ');
+            assertEq(byId.sync_2.name, 'เครื่องเราใหม่', 'เครื่องเราที่ u 500 ต้องไม่โดน u 400 ทับ');
+            assertEq(byId.sync_3.name, 'เพิ่มจากเครื่องสอง', 'รายการใหม่จากเครื่องสองต้องถูกเพิ่ม');
+          }
+        },
+        {
+          name: '5. Soft Delete + Trash Restore + ป้องกันการฟื้นคืนชีพหลัง Offline Delete',
+          run: function () {
+            withIsolatedStorage(function () {
+              var created = C.upsertPolicy({ id: 'del_1', name: 'ทดสอบลบ', pno: 'T-01' });
+              assert(created.ok, 'สร้างสำเร็จ');
+              assertEq(C.loadActivePolicies().length, 1, 'active = 1');
+
+              C.softDeletePolicy('del_1');
+              assertEq(C.loadActivePolicies().length, 0, 'หลังลบ active = 0');
+              assertEq(C.loadTrashPolicies().length, 1, 'trash = 1');
+
+              // จำลองเครื่องอื่นที่ยัง offline ส่งรายการเก่า (del: null, u ต่ำกว่า) มาทับ
+              var staleRemote = [created.policy];
+              var merged = C.mergePolicyArrays(C.loadAllPolicies(), staleRemote);
+              assert(!!merged.list[0].del, 'Tombstone del ต้องชนะข้อมูลเก่าที่ offline');
+
+              C.restorePolicy('del_1');
+              assertEq(C.loadActivePolicies().length, 1, 'หลังกู้คืน active = 1');
+              assertEq(C.loadTrashPolicies().length, 0, 'หลังกู้คืน trash = 0');
+            });
+          }
+        },
+        {
+          name: '6. ยกเลิกการต่ออายุคืนสถานะใบเดิม + Orphan Link Scanner',
+          run: function () {
+            withIsolatedStorage(function () {
+              C.saveAllPolicies([
+                { id: 'r_old', name: 'ลูกค้า X', next: 'r_new', u: 100 },
+                { id: 'r_new', name: 'ลูกค้า X', prev: 'r_old', renew: { date: '2026-12-01' }, u: 101 },
+                { id: 'broken_1', name: 'ลูกค้า Y', pair: 'non_existent_id', u: 102 }
+              ]);
+              var issues = C.scanOrphanLinks();
+              assertEq(issues.length, 1, 'ต้องตรวจพบลิงก์ขาด 1 รายการ');
+              assertEq(issues[0].policyId, 'broken_1', 'ต้องระบุ broken_1');
+
+              var cancel = C.cancelRenewal('r_new');
+              assert(cancel.ok, 'ยกเลิกการต่ออายุสำเร็จ');
+              var all = C.loadAllPolicies();
+              var oldP = all.find(function (x) { return x.id === 'r_old'; });
+              var newP = all.find(function (x) { return x.id === 'r_new'; });
+              assertEq(oldP.next, '', 'ใบเดิม next ต้องถูกล้าง');
+              assertEq(newP.prev, '', 'ใบใหม่ prev ต้องถูกล้าง');
+              assertEq(newP.renew, null, 'ใบใหม่ renew ต้องเป็น null');
+            });
+          }
+        },
+        {
+          name: '7. Smart Text Parser (ดึงข้อมูลไทย + แปลง พ.ศ.→ค.ศ.)',
+          run: function () {
+            var sample = 'บริษัท เทเวศประกันภัย\nผู้เอาประกัน: สมศรี ดีงาม\nทะเบียน: 2กข 9876 กทม\nเลขที่กรมธรรม์: DV-69-999111\nชั้น 1 ซ่อมห้าง\nคุ้มครอง 01/01/2569 ถึง 01/01/2570\nทุนประกัน 650,000\nเบี้ยสุทธิ 15,000\nอากร 60\nVAT 1,054.20\nรวมเป็นเงิน 16,114.20\nโทร 089-123-4567';
+            var parsed = V.parsePolicyText(sample);
+            assertEq(parsed.co, 'เทเวศ', 'ตรวจบริษัทเทเวศ');
+            assertEq(parsed.cover, 'ป.1', 'ตรวจชั้น ป.1');
+            assertEq(parsed.repair, 'ซ่อมห้าง', 'ตรวจซ่อมห้าง');
+            assertEq(parsed.sd, '2026-01-01', 'แปลง พ.ศ. 2569 → 2026');
+            assertEq(parsed.ed, '2027-01-01', 'แปลง พ.ศ. 2570 → 2027');
+            assertEq(parsed.net, 15000, 'ดึงเบี้ยสุทธิ');
+            assertEq(parsed.prem, 16114.2, 'ดึงเบี้ยรวม');
+            assertEq(parsed.phone, '089-123-4567', 'ดึงเบอร์โทร');
+          }
+        },
+        {
+          name: '8. ส่งออก CSV (มี BOM UTF-8 สำหรับไทย) + เลขที่ใบวางบิลอัตโนมัติ',
+          run: function () {
+            withIsolatedStorage(function () {
+              var demo = window.IH_DEMO_DATA();
+              var csv = C.policiesToCsv(demo);
+              assert(csv.charCodeAt(0) === 0xFEFF, 'CSV ต้องขึ้นต้นด้วย UTF-8 BOM');
+              assert(csv.indexOf('ชำระบางส่วน') >= 0, 'CSV ต้องมีสถานะชำระบางส่วนจาก demo data');
+
+              var b1 = C.nextBillNumber();
+              assert(/^BL-\d{4}-001$/.test(b1), 'รูปแบบเลขที่ใบวางบิลต้องเป็น BL-YYMM-001');
+              C.saveBillingRecord({ billNo: b1, customerName: 'ทดสอบ', grandTotal: 1000 });
+              var b2 = C.nextBillNumber();
+              assert(b2.endsWith('-002'), 'เลขที่ถัดไปต้องเป็น -002');
+            });
+          }
+        },
+        {
+          name: '9. วาด Canvas PNG ใบเสนอราคาและใบวางบิลไม่ error',
+          run: function () {
+            var qCanvas = V.drawQuotationCanvas(
+              { custName: 'ลูกค้าทดสอบ', vehicle: 'Civic 2024', validUntil: '2027-01-15', notes: 'หมายเหตุทดสอบ' },
+              [{ co: 'เทเวศ', cover: 'ป.1', repair: 'ซ่อมห้าง', sumInsured: 700000, prem: 16500, prb: 645.21 }],
+              C.DEFAULT_SETTINGS
+            );
+            assert(qCanvas.width === 1080 && qCanvas.height > 600, 'Quotation canvas สร้างสำเร็จ');
+
+            var bCanvas = V.drawBillingCanvas(
+              {
+                billNo: 'BL-6912-001',
+                date: '2026-12-29',
+                dueDate: '2027-01-05',
+                customerName: 'ลูกค้าทดสอบ',
+                items: [
+                  { type: 'ประกันรถยนต์', coName: 'เทเวศ', pno: 'DV-001', amount: 15000, discount: 500, net: 14500 },
+                  { type: 'พ.ร.บ.', coName: 'เทเวศ', pno: 'PRB-HIDDEN', amount: 645.21, discount: 0, net: 645.21 }
+                ],
+                subtotal: 15145.21,
+                extraDiscAmt: 145.21,
+                grandTotal: 15000
+              },
+              C.DEFAULT_SETTINGS
+            );
+            assert(bCanvas.width === 960 && bCanvas.height > 500, 'Billing canvas สร้างสำเร็จ');
+          }
+        }
+      ];
+
+      function runAll() {
+        var pass = 0, fail = 0;
+        var html = tests.map(function (t) {
+          try {
+            t.run();
+            pass++;
+            return '<div class="test-row pass"><div><strong>' + C.escHtml(t.name) + '</strong><div class="test-detail">ผ่านเรียบร้อย</div></div><span class="badge b-paid">PASS</span></div>';
+          } catch (err) {
+            fail++;
+            return '<div class="test-row fail"><div><strong>' + C.escHtml(t.name) + '</strong><div class="test-detail">' + C.escHtml(err.message) + '</div></div><span class="badge b-unpaid">FAIL</span></div>';
+          }
+        }).join('');
+
+        document.getElementById('resultsBox').innerHTML = html;
+        var summary = document.getElementById('summaryBox');
+        summary.className = 'card ' + (fail === 0 ? 'card-mint' : 'card-coral');
+        summary.innerHTML = '<strong>สรุปผลการทดสอบ:</strong> ผ่าน <strong>' + pass + '</strong> / ' + tests.length +
+          ' รายการ • ไม่ผ่าน <strong>' + fail + '</strong> รายการ' +
+          (fail === 0 ? ' — ✅ พร้อมใช้งานบน Local' : ' — ⚠️ กรุณาตรวจสอบรายการที่ไม่ผ่าน');
+      }
+
+      document.getElementById('btnRerun').addEventListener('click', runAll);
+      runAll();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light" />
+  <title>ตอบโจทย์ประกันภัย (INSURE-HUB) — Local Edition</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Header -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-badge">IH</div>
+        <div class="brand-text">
+          <div class="brand-title">ตอบโจทย์ประกันภัย</div>
+          <div class="brand-sub" id="hdrExecInfo">คุณขจรศักดิ์ เอื้อเฟื้อ</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="sync-badge ok" id="btnSyncBadge" type="button" title="ดูประวัติและสถานะซิงค์">
+          <span>☁</span>
+          <span id="syncBadgeText">Local OK</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation -->
+  <nav class="app-nav" aria-label="เมนูหลัก">
+    <button class="nav-btn active" data-tab="home" type="button">
+      <span class="ico">📊</span><span>หน้าแรก</span>
+    </button>
+    <button class="nav-btn" data-tab="policies" type="button">
+      <span class="ico">📁</span><span>กรมธรรม์</span>
+      <span class="nav-dot hide" id="navAlertDot">0</span>
+    </button>
+    <button class="nav-btn" data-tab="compare" type="button">
+      <span class="ico">⚖️</span><span>เทียบเบี้ย</span>
+    </button>
+    <button class="nav-btn" data-tab="billing" type="button">
+      <span class="ico">🧾</span><span>ใบวางบิล</span>
+    </button>
+    <button class="nav-btn" data-tab="settings" type="button">
+      <span class="ico">⚙️</span><span>ตั้งค่า</span>
+    </button>
+  </nav>
+
+  <!-- Main Views -->
+  <main class="container">
+    <section id="view-home"></section>
+    <section id="view-policies" class="hide"></section>
+    <section id="view-compare" class="hide"></section>
+    <section id="view-billing" class="hide"></section>
+    <section id="view-settings" class="hide"></section>
+  </main>
+
+  <!-- Modal Root -->
+  <div id="modalRoot"></div>
+
+  <!-- Toast Container -->
+  <div id="toastWrap" class="toast-wrap" aria-live="polite"></div>
+
+  <!-- Scripts (no build step required) -->
+  <script src="js/core.js"></script>
+  <script src="js/demo-data.js"></script>
+  <script src="js/charts-canvas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

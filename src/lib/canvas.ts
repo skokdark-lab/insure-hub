@@ -1,0 +1,206 @@
+import { AppSettings, BillingPayload, QuoteDraft } from '../types';
+import { fmtDateTh, fmtMoney, num, todayIso } from './math';
+
+const FONT = '"IBM Plex Sans Thai", "Noto Sans Thai", "Sarabun", system-ui, sans-serif';
+
+function drawNeoBox(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, fill: string, shadow = 5, lw = 3) {
+  if (shadow > 0) {
+    ctx.fillStyle = '#111111';
+    ctx.fillRect(x + shadow, y + shadow, w, h);
+  }
+  ctx.fillStyle = fill;
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#111111';
+  ctx.lineWidth = lw;
+  ctx.strokeRect(x, y, w, h);
+}
+
+export function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettings): HTMLCanvasElement {
+  const plans = draft.plans.filter((p) => p.co || num(p.prem) > 0);
+  const count = Math.max(1, plans.length);
+  const W = 1080;
+  const rows: Array<{ key: keyof QuoteDraft['plans'][number] | 'total'; label: string; fmt?: 'm0' | 'm2' | 'total' }> = [
+    { key: 'cover', label: 'ชั้นประกัน' },
+    { key: 'repair', label: 'ประเภทซ่อม' },
+    { key: 'sumInsured', label: 'ทุนประกัน', fmt: 'm0' },
+    { key: 'deductible', label: 'ค่าเสียหายส่วนแรก', fmt: 'm0' },
+    { key: 'tpBody', label: 'บุคคลภายนอก (บาดเจ็บ)' },
+    { key: 'tpProp', label: 'ทรัพย์สินบุคคลภายนอก' },
+    { key: 'pa', label: 'อุบัติเหตุส่วนบุคคล (PA)' },
+    { key: 'med', label: 'ค่ารักษาพยาบาล' },
+    { key: 'bail', label: 'ประกันตัวผู้ขับขี่' },
+    { key: 'prem', label: 'เบี้ยประกันภัย', fmt: 'm2' },
+    { key: 'prb', label: 'เบี้ย พ.ร.บ.', fmt: 'm2' },
+    { key: 'total', label: 'รวมทั้งสิ้น (บาท)', fmt: 'total' }
+  ];
+  const H = 310 + rows.length * 48 + 200;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(17,17,17,0.08)';
+  for (let gx = 20; gx < W; gx += 24) for (let gy = 20; gy < H; gy += 24) ctx.fillRect(gx, gy, 2, 2);
+
+  drawNeoBox(ctx, 36, 30, W - 72, 128, '#FFE14D', 6, 4);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(60, 52, 210, 30);
+  ctx.fillStyle = '#FFE14D';
+  ctx.font = `800 15px ${FONT}`;
+  ctx.fillText('ใบเสนอราคา / QUOTATION', 74, 72);
+  ctx.fillStyle = '#111';
+  ctx.font = `800 34px ${FONT}`;
+  ctx.fillText('ตอบโจทย์ประกันภัย (INSURE-HUB)', 60, 118);
+  ctx.font = `700 18px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.fillText(`เสนอวันที่: ${fmtDateTh(todayIso())}`, W - 62, 82);
+  ctx.fillText(`ใช้ได้ถึง: ${fmtDateTh(draft.validUntil)}`, W - 62, 112);
+  ctx.textAlign = 'left';
+
+  drawNeoBox(ctx, 36, 178, W - 72, 74, '#2DE1FC', 5, 3);
+  ctx.fillStyle = '#111';
+  ctx.font = `800 20px ${FONT}`;
+  ctx.fillText(`ลูกค้า: ${draft.custName || '-'}`, 58, 210);
+  ctx.font = `700 17px ${FONT}`;
+  ctx.fillText(`รถ/รายละเอียด: ${draft.vehicle || '-'}`, 58, 238);
+
+  const tableX = 36, tableY = 276, tableW = W - 72, labelW = 280;
+  const colW = (tableW - labelW) / count;
+  drawNeoBox(ctx, tableX, tableY, tableW, 52, '#111111', 5, 3);
+  ctx.fillStyle = '#FFE14D';
+  ctx.font = `800 18px ${FONT}`;
+  ctx.fillText('รายการความคุ้มครอง', tableX + 18, tableY + 33);
+  plans.forEach((pl, i) => {
+    const cx = tableX + labelW + i * colW;
+    ctx.strokeStyle = '#FFF';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(cx, tableY); ctx.lineTo(cx, tableY + 52); ctx.stroke();
+    ctx.fillStyle = '#FFF';
+    ctx.font = `800 19px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.fillText(pl.co || `แผน ${i + 1}`, cx + colW / 2, tableY + 33);
+  });
+  ctx.textAlign = 'left';
+
+  const totals = plans.map((pl) => num(pl.prem) + num(pl.prb));
+  const minTotal = totals.length ? Math.min(...totals.filter((v) => v > 0)) : 0;
+  let rowY = tableY + 52;
+  rows.forEach((r, idx) => {
+    const isTotal = r.fmt === 'total';
+    drawNeoBox(ctx, tableX, rowY, tableW, 48, isTotal ? '#3CE39B' : idx % 2 === 0 ? '#FFFFFF' : '#FFF6CC', 0, 2.5);
+    ctx.fillStyle = '#111';
+    ctx.font = `${isTotal ? 800 : 700} 17px ${FONT}`;
+    ctx.fillText(r.label, tableX + 16, rowY + 30);
+    plans.forEach((pl, i) => {
+      const cx = tableX + labelW + i * colW;
+      const raw = isTotal ? num(pl.prem) + num(pl.prb) : pl[r.key as keyof QuoteDraft['plans'][number]];
+      const txt = r.fmt === 'm0' ? (num(raw) > 0 ? fmtMoney(num(raw), 0) : '-') : r.fmt === 'm2' || r.fmt === 'total' ? (num(raw) > 0 ? fmtMoney(num(raw), 2) : '-') : raw ? String(raw) : '-';
+      if (isTotal && minTotal > 0 && num(raw) === minTotal) {
+        ctx.fillStyle = '#FFE14D';
+        ctx.fillRect(cx + 2, rowY + 2, colW - 4, 44);
+      }
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(cx, rowY); ctx.lineTo(cx, rowY + 48); ctx.stroke();
+      ctx.fillStyle = '#111';
+      ctx.font = `${isTotal ? '800 19px' : '700 16px'} ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.fillText(txt, cx + colW / 2, rowY + 30);
+    });
+    ctx.textAlign = 'left';
+    rowY += 48;
+  });
+
+  let footY = rowY + 26;
+  if (draft.notes) {
+    drawNeoBox(ctx, 36, footY, W - 72, 62, '#FFFFFF', 4, 3);
+    ctx.fillStyle = '#111'; ctx.font = `800 15px ${FONT}`; ctx.fillText('หมายเหตุ:', 54, footY + 24);
+    ctx.font = `600 15px ${FONT}`; ctx.fillText(draft.notes.slice(0, 110), 54, footY + 46);
+    footY += 78;
+  }
+  drawNeoBox(ctx, 36, footY, W - 72, 84, '#111111', 5, 3);
+  ctx.fillStyle = '#FFE14D'; ctx.font = `800 20px ${FONT}`;
+  ctx.fillText(`ผู้เสนอราคา: ${draft.agentName || settings.exec_name}`, 58, footY + 34);
+  ctx.fillStyle = '#FFF'; ctx.font = `600 17px ${FONT}`;
+  ctx.fillText(`เลขใบอนุญาต: ${settings.license_no || '-'}  |  โทร: ${draft.agentPhone || settings.phone || '-'}`, 58, footY + 62);
+  return canvas;
+}
+
+export function drawBillingCanvas(bill: BillingPayload, settings: AppSettings): HTMLCanvasElement {
+  const items = bill.items || [];
+  const W = 960;
+  const H = 430 + Math.max(1, items.length) * 58 + 210;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fillRect(0, 0, W, H);
+  drawNeoBox(ctx, 36, 30, W - 72, 122, '#FF9F43', 6, 4);
+  ctx.fillStyle = '#111'; ctx.fillRect(60, 50, 210, 28);
+  ctx.fillStyle = '#FFE14D'; ctx.font = `800 14px ${FONT}`; ctx.fillText('ใบวางบิล / BILLING NOTE', 74, 70);
+  ctx.fillStyle = '#111'; ctx.font = `800 32px ${FONT}`; ctx.fillText('ตอบโจทย์ประกันภัย', 60, 118);
+  ctx.textAlign = 'right';
+  ctx.font = `800 20px ${FONT}`; ctx.fillText(`เลขที่: ${bill.billNo}`, W - 60, 82);
+  ctx.font = `700 17px ${FONT}`; ctx.fillText(`วันที่: ${fmtDateTh(bill.date)}`, W - 60, 114);
+  ctx.textAlign = 'left';
+
+  drawNeoBox(ctx, 36, 174, W - 72, 82, '#FFFFFF', 5, 3);
+  ctx.fillStyle = '#111'; ctx.font = `800 20px ${FONT}`; ctx.fillText(`เรียน: ${bill.customerName || '-'}`, 58, 208);
+  ctx.font = `600 16px ${FONT}`; ctx.fillText(`โทร: ${bill.customerPhone || '-'}   |   ครบกำหนดชำระ: ${fmtDateTh(bill.dueDate)}`, 58, 236);
+
+  const tx = 36, ty = 278, tw = W - 72;
+  drawNeoBox(ctx, tx, ty, tw, 48, '#111111', 5, 3);
+  ctx.fillStyle = '#FFE14D'; ctx.font = `800 17px ${FONT}`;
+  ctx.fillText('#', tx + 18, ty + 31); ctx.fillText('รายการกรมธรรม์', tx + 58, ty + 31);
+  ctx.textAlign = 'right';
+  ctx.fillText('ยอดค้าง', tx + tw - 270, ty + 31); ctx.fillText('ส่วนลด', tx + tw - 150, ty + 31); ctx.fillText('คงเหลือสุทธิ', tx + tw - 18, ty + 31);
+  ctx.textAlign = 'left';
+
+  let ry = ty + 48;
+  items.forEach((it, idx) => {
+    drawNeoBox(ctx, tx, ry, tw, 58, idx % 2 === 0 ? '#FFFFFF' : '#FFF6CC', 0, 2.5);
+    ctx.fillStyle = '#111'; ctx.font = `800 16px ${FONT}`; ctx.fillText(String(idx + 1), tx + 18, ry + 26);
+    // PRB hides policy number per handoff specification
+    const title = it.type === 'พ.ร.บ.' ? `พ.ร.บ. ${it.coName}` : `${it.type} ${it.coName}${it.pno ? ` (${it.pno})` : ''}`;
+    const sub = [it.plate ? `ทะเบียน ${it.plate}` : '', it.ed ? `คุ้มครองถึง ${fmtDateTh(it.ed)}` : ''].filter(Boolean).join(' • ');
+    ctx.font = `800 16px ${FONT}`; ctx.fillText(title, tx + 58, ry + 25);
+    ctx.fillStyle = '#4A4A4A'; ctx.font = `600 13.5px ${FONT}`; ctx.fillText(sub || '-', tx + 58, ry + 46);
+    ctx.fillStyle = '#111'; ctx.textAlign = 'right';
+    ctx.font = `700 16px ${FONT}`; ctx.fillText(fmtMoney(it.amount, 2), tx + tw - 270, ry + 34);
+    ctx.fillText(it.discount > 0 ? `-${fmtMoney(it.discount, 2)}` : '-', tx + tw - 150, ry + 34);
+    ctx.font = `800 17px ${FONT}`; ctx.fillText(fmtMoney(it.net, 2), tx + tw - 18, ry + 34);
+    ctx.textAlign = 'left';
+    ry += 58;
+  });
+
+  ry += 22;
+  drawNeoBox(ctx, W - 436, ry, 400, 148, '#3CE39B', 5, 3);
+  ctx.fillStyle = '#111'; ctx.font = `700 17px ${FONT}`;
+  ctx.fillText('รวมก่อนหักส่วนลดท้ายบิล:', W - 416, ry + 34);
+  ctx.textAlign = 'right'; ctx.fillText(`${fmtMoney(bill.subtotal, 2)} บ.`, W - 56, ry + 34);
+  ctx.textAlign = 'left'; ctx.fillText('ส่วนลดท้ายบิล:', W - 416, ry + 64);
+  ctx.textAlign = 'right'; ctx.fillText(`-${fmtMoney(bill.extraDiscAmt, 2)} บ.`, W - 56, ry + 64);
+  ctx.strokeStyle = '#111'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(W - 416, ry + 82); ctx.lineTo(W - 56, ry + 82); ctx.stroke();
+  ctx.textAlign = 'left'; ctx.font = `800 21px ${FONT}`; ctx.fillText('ยอดสุทธิที่ต้องชำระ', W - 416, ry + 118);
+  ctx.textAlign = 'right'; ctx.font = `800 25px ${FONT}`; ctx.fillText(`${fmtMoney(bill.grandTotal, 2)} บ.`, W - 56, ry + 119);
+  ctx.textAlign = 'left';
+
+  drawNeoBox(ctx, 36, ry, 464, 148, '#2DE1FC', 5, 3);
+  ctx.fillStyle = '#111'; ctx.font = `800 18px ${FONT}`; ctx.fillText('ข้อมูลการชำระเงิน', 56, ry + 32);
+  ctx.font = `700 16px ${FONT}`;
+  ctx.fillText(`ธนาคาร: ${bill.payeeBank || settings.payee_bank}`, 56, ry + 64);
+  ctx.fillText(`เลขที่บัญชี: ${bill.payeeAcc || settings.payee_acc}`, 56, ry + 92);
+  ctx.fillText(`ชื่อบัญชี: ${bill.payeeName || settings.payee_name}`, 56, ry + 120);
+
+  const fy = ry + 174;
+  drawNeoBox(ctx, 36, fy, W - 72, 66, '#111111', 4, 3);
+  ctx.fillStyle = '#FFE14D'; ctx.font = `800 16px ${FONT}`;
+  ctx.fillText(`${settings.exec_name}  |  เลขใบอนุญาต: ${settings.license_no || '-'}`, 56, fy + 28);
+  ctx.fillStyle = '#FFF'; ctx.font = `600 15px ${FONT}`;
+  ctx.fillText(`โทร: ${settings.phone || '-'}${bill.note ? `  •  ${bill.note}` : ''}`, 56, fy + 52);
+  return canvas;
+}

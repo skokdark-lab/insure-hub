@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#FFE14D"/>
+  <rect x="44" y="44" width="424" height="424" fill="#111111"/>
+  <rect x="30" y="30" width="424" height="424" fill="#2DE1FC" stroke="#111111" stroke-width="24"/>
+  <text x="242" y="295" font-family="Arial, sans-serif" font-size="190" font-weight="900" text-anchor="middle" fill="#111111">IH</text>
+  <rect x="74" y="340" width="336" height="54" fill="#111111"/>
+  <text x="242" y="378" font-family="Arial, sans-serif" font-size="30" font-weight="800" text-anchor="middle" fill="#FFE14D">INSURE-HUB</text>
+</svg>

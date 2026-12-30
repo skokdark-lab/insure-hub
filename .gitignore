@@ -1,0 +1,28 @@
+# Dependencies & build output
+node_modules/
+dist/
+dev-dist/
+npm-debug.log*
+*.local
+
+# Secrets & environment variables (NEVER commit!)
+.env
+.env.*
+!.env.example
+
+# Customer / sensitive local test data
+data/
+*.backup.json
+*.export.json
+*.csv
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,361 @@
+import React, { useMemo, useState } from 'react';
+import { AppSettings, BillingItem, BillingPayload, BillingRecord, Policy } from '../types';
+import {
+  addDaysIso,
+  calcPaymentSummary,
+  downloadBlob,
+  fmtDateTh,
+  fmtMoney,
+  getCoName,
+  num,
+  round2,
+  todayIso
+} from '../lib/math';
+import { drawBillingCanvas } from '../lib/canvas';
+import { saveBillingRecord } from '../lib/db';
+import { Modal } from './ui';
+
+function computeNextBillNo(history: BillingRecord[]): string {
+  const now = new Date();
+  const yy = String(now.getFullYear() + 543).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const prefix = `BL-${yy}${mm}-`;
+  let maxSeq = 0;
+  history.forEach((h) => {
+    if (h.bill_no && h.bill_no.startsWith(prefix)) {
+      const seq = Number(h.bill_no.slice(prefix.length)) || 0;
+      if (seq > maxSeq) maxSeq = seq;
+    }
+  });
+  return `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+}
+
+export const BillingTab: React.FC<{
+  policies: Policy[];
+  settings: AppSettings;
+  billing: BillingRecord[];
+  onSavedBill: () => Promise<void>;
+  onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  onToast: (msg: string, type?: 'ok' | 'err' | 'warn') => void;
+}> = ({ policies, settings, billing, onSavedBill, onUpdateSettings, onToast }) => {
+  const openPolicies = useMemo(
+    () => policies.filter((p) => !p.deleted_at && calcPaymentSummary(p).status !== 'paid'),
+    [policies]
+  );
+
+  const customers = useMemo(
+    () => Array.from(new Set(openPolicies.map((p) => p.name || 'ไม่ระบุชื่อ'))).sort(),
+    [openPolicies]
+  );
+
+  const [customerKey, setCustomerKey] = useState(customers[0] || '');
+  const [date, setDate] = useState(todayIso());
+  const [dueDate, setDueDate] = useState(addDaysIso(todayIso(), 7));
+  const [extraDiscType, setExtraDiscType] = useState<'baht' | 'pct'>('baht');
+  const [extraDiscVal, setExtraDiscVal] = useState('0');
+  const [roundMode, setRoundMode] = useState<'none' | 'round' | 'floor'>('none');
+  const [payeeName, setPayeeName] = useState(settings.payee_name);
+  const [payeeBank, setPayeeBank] = useState(settings.payee_bank);
+  const [payeeAcc, setPayeeAcc] = useState(settings.payee_acc);
+  const [note, setNote] = useState('กรุณาส่งสลิปการโอนเพื่อยืนยันการชำระเงิน');
+  const [itemDiscounts, setItemDiscounts] = useState<Record<string, string>>({});
+  const [deselected, setDeselected] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+
+  const [previewBill, setPreviewBill] = useState<{ bill: BillingPayload; url: string; canvas: HTMLCanvasElement } | null>(null);
+
+  const activeCust = customerKey && customers.includes(customerKey) ? customerKey : customers[0] || '';
+  const custItems = openPolicies.filter((p) => (p.name || 'ไม่ระบุชื่อ') === activeCust);
+  const chosen = custItems.filter((p) => !deselected[p.id]);
+  const custPhone = custItems[0]?.phone || '';
+
+  const itemsBuilt: BillingItem[] = chosen.map((p) => {
+    const ps = calcPaymentSummary(p);
+    const d = Math.max(0, num(itemDiscounts[p.id] || 0));
+    return {
+      id: p.id,
+      type: p.type,
+      coName: getCoName(p),
+      pno: p.pno,
+      plate: p.plate,
+      ed: p.ed,
+      amount: ps.remaining,
+      discount: d,
+      net: Math.max(0, round2(ps.remaining - d))
+    };
+  });
+
+  const subtotal = round2(itemsBuilt.reduce((sum, x) => sum + x.net, 0));
+  const extraDiscAmt = extraDiscType === 'pct'
+    ? round2(subtotal * (Math.max(0, num(extraDiscVal)) / 100))
+    : round2(Math.max(0, num(extraDiscVal)));
+  const rawGrand = Math.max(0, round2(subtotal - extraDiscAmt));
+  const grandTotal = roundMode === 'round' ? Math.round(rawGrand) : roundMode === 'floor' ? Math.floor(rawGrand) : rawGrand;
+  const nextBillNo = computeNextBillNo(billing);
+
+  function buildPayload(billNo: string): BillingPayload {
+    return {
+      billNo,
+      date,
+      dueDate,
+      customerName: activeCust,
+      customerPhone: custPhone,
+      items: itemsBuilt,
+      subtotal,
+      extraDiscAmt,
+      grandTotal,
+      payeeName,
+      payeeBank,
+      payeeAcc,
+      note
+    };
+  }
+
+  function showCanvas(bill: BillingPayload) {
+    const canvas = drawBillingCanvas(bill, settings);
+    setPreviewBill({ bill, url: canvas.toDataURL('image/png'), canvas });
+  }
+
+  function handleCopyLine() {
+    if (!itemsBuilt.length) { onToast('กรุณาเลือกอย่างน้อย 1 รายการ', 'warn'); return; }
+    const bill = buildPayload(nextBillNo);
+    const lines = [
+      `🧾 ใบวางบิล ${bill.billNo} (ตอบโจทย์ประกันภัย)`,
+      `เรียน คุณ${bill.customerName}`,
+      `ครบกำหนด: ${fmtDateTh(bill.dueDate)}`,
+      '--------------------'
+    ];
+    bill.items.forEach((it, i) => {
+      // PRB hides policy number per handoff specification
+      const title = it.type === 'พ.ร.บ.' ? `พ.ร.บ. ${it.coName}` : `${it.type} ${it.coName}${it.pno ? ` (${it.pno})` : ''}`;
+      lines.push(`${i + 1}) ${title} — ${fmtMoney(it.net, 2)} บ.`);
+    });
+    if (bill.extraDiscAmt > 0) lines.push(`ส่วนลดท้ายบิล: -${fmtMoney(bill.extraDiscAmt, 2)} บ.`);
+    lines.push(`ยอดสุทธิที่ต้องชำระ: ${fmtMoney(bill.grandTotal, 2)} บาท`);
+    lines.push(`โอนเข้า: ${bill.payeeBank} | ${bill.payeeAcc} (${bill.payeeName})`);
+
+    navigator.clipboard
+      .writeText(lines.join('\n'))
+      .then(() => onToast('คัดลอกข้อความใบวางบิลส่ง LINE แล้ว', 'ok'))
+      .catch(() => onToast('คัดลอกอัตโนมัติไม่สำเร็จ', 'err'));
+  }
+
+  async function handleExportAndSave() {
+    if (!itemsBuilt.length) { onToast('กรุณาเลือกอย่างน้อย 1 รายการ', 'warn'); return; }
+    setBusy(true);
+    try {
+      const bill = buildPayload(nextBillNo);
+      await saveBillingRecord(bill);
+      if (
+        payeeName !== settings.payee_name ||
+        payeeBank !== settings.payee_bank ||
+        payeeAcc !== settings.payee_acc
+      ) {
+        await onUpdateSettings({ payee_name: payeeName, payee_bank: payeeBank, payee_acc: payeeAcc });
+      }
+      onToast(`บันทึกประวัติใบวางบิล ${bill.billNo} เรียบร้อย`, 'ok');
+      await onSavedBill();
+      showCanvas(bill);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'บันทึกใบวางบิลไม่สำเร็จ', 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex-between mb-12">
+        <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>🧾 ใบวางบิล</h2>
+        <span className="badge b-prb">เลขที่ถัดไป: {nextBillNo}</span>
+      </div>
+
+      {customers.length === 0 ? (
+        <div className="empty-box mb-12">✅ ไม่มีรายการค้างชำระในขณะนี้</div>
+      ) : (
+        <div className="card">
+          <div className="form-row c3">
+            <div className="field">
+              <label>เลือกลูกค้าที่มียอดค้าง</label>
+              <select className="select" value={activeCust} onChange={(e) => { setCustomerKey(e.target.value); setDeselected({}); }}>
+                {customers.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </div>
+            <div className="field">
+              <label>วันที่ออกใบวางบิล</label>
+              <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            <div className="field">
+              <label>ครบกำหนดชำระ</label>
+              <input className="input" type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="mb-8 fw-800" style={{ fontSize: 13.5 }}>
+            รายการค้างชำระ (หมายเหตุ: พ.ร.บ. จะแสดงเฉพาะชื่อบริษัท ไม่แสดงเลขที่กรมธรรม์)
+          </div>
+          <div className="table-wrap mb-12">
+            <table className="neo-table">
+              <thead>
+                <tr>
+                  <th>เลือก</th>
+                  <th>รายการ</th>
+                  <th className="text-right">คงค้าง (บ.)</th>
+                  <th className="text-right">ส่วนลดรายการ</th>
+                  <th className="text-right">สุทธิ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {custItems.map((p) => {
+                  const ps = calcPaymentSummary(p);
+                  const checked = !deselected[p.id];
+                  const dVal = itemDiscounts[p.id] || '';
+                  const label = p.type === 'พ.ร.บ.'
+                    ? `พ.ร.บ. ${getCoName(p)}`
+                    : `${p.type} ${getCoName(p)}${p.pno ? ` (${p.pno})` : ''}`;
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          style={{ width: 18, height: 18 }}
+                          checked={checked}
+                          onChange={(e) => setDeselected((prev) => ({ ...prev, [p.id]: !e.target.checked }))}
+                        />
+                      </td>
+                      <td>
+                        <strong>{label}</strong>
+                        <div className="text-muted" style={{ fontSize: 12 }}>
+                          {p.plate || ''} • หมด {fmtDateTh(p.ed)}
+                        </div>
+                      </td>
+                      <td className="text-right">{fmtMoney(ps.remaining, 2)}</td>
+                      <td className="text-right">
+                        <input
+                          className="input input-sm"
+                          style={{ width: 90, textAlign: 'right' }}
+                          type="number"
+                          step="0.01"
+                          value={dVal}
+                          placeholder="0"
+                          onChange={(e) => setItemDiscounts((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                        />
+                      </td>
+                      <td className="text-right fw-800">{fmtMoney(Math.max(0, ps.remaining - num(dVal)), 2)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="form-row c3">
+            <div className="field">
+              <label>ส่วนลดท้ายบิล</label>
+              <div className="flex-gap" style={{ flexWrap: 'nowrap' }}>
+                <input className="input input-sm" type="number" step="0.01" value={extraDiscVal} onChange={(e) => setExtraDiscVal(e.target.value)} />
+                <select className="select input-sm" style={{ width: 82 }} value={extraDiscType} onChange={(e) => setExtraDiscType(e.target.value as 'baht' | 'pct')}>
+                  <option value="baht">บาท</option>
+                  <option value="pct">%</option>
+                </select>
+              </div>
+            </div>
+            <div className="field">
+              <label>ปัดเศษยอดชำระ</label>
+              <select className="select input-sm" value={roundMode} onChange={(e) => setRoundMode(e.target.value as 'none' | 'round' | 'floor')}>
+                <option value="none">ไม่ปัดเศษ</option>
+                <option value="round">ปัดใกล้สุด (บาท)</option>
+                <option value="floor">ปัดเศษลง (บาท)</option>
+              </select>
+            </div>
+            <div className="card-flat card-mint flex-between">
+              <span>ยอดสุทธิ:</span>
+              <strong style={{ fontSize: 19 }}>{fmtMoney(grandTotal, 2)} บ.</strong>
+            </div>
+          </div>
+
+          <div className="form-row c3">
+            <div className="field"><label>ชื่อบัญชีผู้รับเงิน</label><input className="input input-sm" value={payeeName} onChange={(e) => setPayeeName(e.target.value)} /></div>
+            <div className="field"><label>ธนาคาร / พร้อมเพย์</label><input className="input input-sm" value={payeeBank} onChange={(e) => setPayeeBank(e.target.value)} /></div>
+            <div className="field"><label>เลขบัญชี</label><input className="input input-sm" value={payeeAcc} onChange={(e) => setPayeeAcc(e.target.value)} /></div>
+          </div>
+          <div className="field mb-12">
+            <label>หมายเหตุใบวางบิล</label>
+            <input className="input input-sm" value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
+
+          <div className="flex-gap">
+            <button className="btn btn-cyan" type="button" onClick={handleCopyLine}>💬 คัดลอกส่ง LINE</button>
+            <button className="btn btn-yellow" type="button" disabled={busy} onClick={handleExportAndSave}>
+              {busy ? 'กำลังบันทึก...' : '🖼️ ออกใบวางบิล PNG (และบันทึกประวัติ)'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Billing History */}
+      <div className="card">
+        <div className="section-title"><span>📚 ประวัติใบวางบิลย้อนหลัง ({billing.length})</span></div>
+        {billing.length === 0 ? (
+          <div className="text-muted">ยังไม่มีประวัติใบวางบิล</div>
+        ) : (
+          <div className="table-wrap">
+            <table className="neo-table">
+              <thead>
+                <tr>
+                  <th>เลขที่</th>
+                  <th>วันที่</th>
+                  <th>ลูกค้า</th>
+                  <th className="text-right">ยอดสุทธิ</th>
+                  <th>เปิดดู</th>
+                </tr>
+              </thead>
+              <tbody>
+                {billing.slice(0, 30).map((h) => (
+                  <tr key={h.id}>
+                    <td className="fw-800">{h.bill_no}</td>
+                    <td>{fmtDateTh(h.bill_date)}</td>
+                    <td>{h.customer_name}</td>
+                    <td className="text-right fw-800">{fmtMoney(h.grand_total, 2)}</td>
+                    <td>
+                      <button className="btn btn-sm btn-cyan" type="button" onClick={() => showCanvas(h.payload)}>
+                        เปิด PNG
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {previewBill && (
+        <Modal
+          title={`🧾 ใบวางบิล ${previewBill.bill.billNo}`}
+          size="wide"
+          onClose={() => setPreviewBill(null)}
+          footer={
+            <button
+              className="btn btn-mint"
+              type="button"
+              onClick={() => {
+                previewBill.canvas.toBlob((blob) => {
+                  if (!blob) return;
+                  downloadBlob(`${previewBill.bill.billNo}.png`, blob, 'image/png');
+                  onToast(`ดาวน์โหลด ${previewBill.bill.billNo}.png แล้ว`, 'ok');
+                });
+              }}
+            >
+              ⬇ ดาวน์โหลดรูป PNG
+            </button>
+          }
+        >
+          <div className="preview-canvas-wrap">
+            <img src={previewBill.url} alt="Billing Preview" />
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+};

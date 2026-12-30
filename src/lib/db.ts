@@ -12,6 +12,7 @@ import {
 } from '../types';
 import { calcPayCompany, calcStampAndVat, num, round2, todayIso, uid } from './math';
 import { processUploadFile } from './watermark';
+import type { ParsedCsvRow } from './csvImport';
 
 function client() {
   if (!supabase) throw new Error('ยังไม่ได้ตั้งค่าการเชื่อมต่อ Supabase (.env.local)');
@@ -416,6 +417,38 @@ export async function importLegacyJson(rawList: Array<Record<string, unknown>>):
     imported++;
   }
   return imported;
+}
+
+/* ---------- CSV Migration Helper (Idempotent Upsert) ---------- */
+export async function importParsedCsv(rows: ParsedCsvRow[]): Promise<number> {
+  const sb = client();
+  const userId = await currentUserId();
+  let count = 0;
+
+  for (const item of rows) {
+    const { error } = await sb.from('policies').upsert({
+      ...item.policy,
+      owner_id: userId
+    });
+    if (error) throw error;
+
+    if (item.payment) {
+      const { error: payErr } = await sb.from('policy_payments').upsert({
+        id: item.payment.id,
+        policy_id: item.policy.id,
+        owner_id: userId,
+        pay_date: item.payment.pay_date,
+        amount: round2(item.payment.amount),
+        method: item.payment.method,
+        note: item.payment.note,
+        slip_path: '',
+        voided_at: null
+      });
+      if (payErr) throw payErr;
+    }
+    count++;
+  }
+  return count;
 }
 
 export interface OrphanIssue {

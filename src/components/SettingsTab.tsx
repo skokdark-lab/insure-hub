@@ -1,16 +1,18 @@
 import React, { useState } from 'react';
 import { AppSettings, DEFAULT_SETTINGS, Policy } from '../types';
-import { calcPayCompany, downloadBlob, fmtMoney, getCoName, num, policiesToCsv, todayIso } from '../lib/math';
+import { calcPayCompany, downloadBlob, fmtDateTh, fmtMoney, getCoName, num, policiesToCsv, todayIso } from '../lib/math';
 import {
   hardDeletePolicy,
   importLegacyJson,
+  importParsedCsv,
   OrphanIssue,
   restorePolicy,
   savePolicy,
   saveSettings,
   scanOrphanLinks
 } from '../lib/db';
-import { ConfirmModal } from './ui';
+import { CsvImportSummary, ParsedCsvRow, parseInsureHubCsv } from '../lib/csvImport';
+import { ConfirmModal, Modal } from './ui';
 
 export const SettingsTab: React.FC<{
   policies: Policy[];
@@ -31,6 +33,7 @@ export const SettingsTab: React.FC<{
   const [busy, setBusy] = useState(false);
 
   const [pendingImport, setPendingImport] = useState<Array<Record<string, unknown>> | null>(null);
+  const [pendingCsv, setPendingCsv] = useState<{ rows: ParsedCsvRow[]; summary: CsvImportSummary; fileName: string } | null>(null);
   const [hardDeleteTarget, setHardDeleteTarget] = useState<Policy | null>(null);
 
   const activePolicies = policies.filter((p) => !p.deleted_at);
@@ -117,6 +120,41 @@ export const SettingsTab: React.FC<{
       await onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'นำเข้าข้อมูลไม่สำเร็จ', 'err');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handlePickCsv(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const result = parseInsureHubCsv(String(reader.result));
+        if (result.rows.length === 0) {
+          onToast('ไม่พบรายการกรมธรรม์ในไฟล์ CSV นี้', 'warn');
+          return;
+        }
+        setPendingCsv({ ...result, fileName: file.name });
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'อ่านไฟล์ CSV ไม่สำเร็จ', 'err');
+      }
+    };
+    reader.readAsText(file, 'utf-8');
+    e.target.value = '';
+  }
+
+  async function confirmImportCsv() {
+    if (!pendingCsv) return;
+    setBusy(true);
+    try {
+      const count = await importParsedCsv(pendingCsv.rows);
+      setPendingCsv(null);
+      onToast(`นำเข้า CSV ขึ้น Supabase สำเร็จ ${count} รายการ`, 'ok');
+      await onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'นำเข้า CSV ไม่สำเร็จ', 'err');
     } finally {
       setBusy(false);
     }
@@ -210,6 +248,10 @@ export const SettingsTab: React.FC<{
         <div className="section-title"><span>💾 สำรองข้อมูล นำเข้า JSON เดิม และส่งออก CSV</span></div>
         <div className="flex-gap">
           <button className="btn btn-mint" type="button" onClick={handleBackupJson}>⬇ สำรองข้อมูล JSON</button>
+          <label className="btn btn-orange" style={{ cursor: 'pointer' }}>
+            ⬆ นำเข้า CSV (แอปเดิม/Excel)
+            <input type="file" accept=".csv,text/csv" className="hide" onChange={handlePickCsv} />
+          </label>
           <label className="btn btn-cyan" style={{ cursor: 'pointer' }}>
             ⬆ นำเข้า JSON เดิมขึ้น Supabase
             <input type="file" accept=".json" className="hide" onChange={handlePickImport} />
@@ -310,6 +352,110 @@ export const SettingsTab: React.FC<{
           ))
         )}
       </div>
+
+      {pendingCsv && (
+        <Modal
+          title={`📥 พรีวิวก่อนนำเข้า CSV — ${pendingCsv.fileName}`}
+          size="wide"
+          onClose={() => !busy && setPendingCsv(null)}
+          footer={
+            <>
+              <button className="btn" type="button" onClick={() => setPendingCsv(null)} disabled={busy}>
+                ยกเลิก
+              </button>
+              <button className="btn btn-mint" type="button" onClick={confirmImportCsv} disabled={busy}>
+                {busy ? 'กำลังนำเข้าขึ้น Supabase...' : `☁ ยืนยันนำเข้าขึ้น Supabase (${pendingCsv.summary.total} รายการ)`}
+              </button>
+            </>
+          }
+        >
+          <div className="grid grid-4 mb-12">
+            <div className="kpi-card card-yellow">
+              <div className="kpi-label">ทั้งหมด</div>
+              <div className="kpi-val">{pendingCsv.summary.total} ใบ</div>
+            </div>
+            <div className="kpi-card card-mint">
+              <div className="kpi-label">ชำระครบแล้ว</div>
+              <div className="kpi-val">{pendingCsv.summary.paid} ใบ</div>
+            </div>
+            <div className="kpi-card card-coral">
+              <div className="kpi-label">ค้างชำระ / ผ่อน</div>
+              <div className="kpi-val">{pendingCsv.summary.open} ใบ</div>
+            </div>
+            <div className="kpi-card card-cyan">
+              <div className="kpi-label">สายต่ออายุ / คู่ พ.ร.บ.</div>
+              <div className="kpi-val">{pendingCsv.summary.renewLinks} / {pendingCsv.summary.pairedCount}</div>
+            </div>
+          </div>
+
+          <div className="alert-banner info mb-12" style={{ fontSize: 12.5 }}>
+            <span>
+              ✅ ระบบใช้ <code>id</code> เดิมในการ Upsert (นำเข้าซ้ำจะอัปเดตทับ ไม่เกิดข้อมูลซ้ำ)
+              • แปลงค่า <code>ประกันอัคคีภัย → อัคคีภัย</code>, <code>อู่/ห้าง → ซ่อมอู่/ซ่อมห้าง</code>, <code>ลูกค้าได้รับแล้ว → ได้รับแล้ว</code> และคำนวณ <code>ชำระบริษัท</code> อัตโนมัติ
+              {pendingCsv.summary.withAttachments > 0 && (
+                <>
+                  <br />
+                  📎 พบรายการที่มีชื่อไฟล์แนบเดิม <strong>{pendingCsv.summary.withAttachments} ใบ</strong> — บันทึกชื่อไฟล์ไว้ในช่อง <strong>หมายเหตุ (notes)</strong> เพื่อเตือนให้อัปโหลดรูปจริงเข้า Private Storage ภายหลัง
+                </>
+              )}
+            </span>
+          </div>
+
+          <div className="table-wrap" style={{ maxHeight: 340, overflowY: 'auto' }}>
+            <table className="neo-table">
+              <thead>
+                <tr>
+                  <th>ลูกค้า / เลขกรมธรรม์</th>
+                  <th>ประเภท / บริษัท</th>
+                  <th>ทะเบียน / ทรัพย์สิน</th>
+                  <th>คุ้มครอง</th>
+                  <th className="text-right">เบี้ยรวม</th>
+                  <th className="text-right">ชำระบริษัท</th>
+                  <th>สถานะชำระ</th>
+                  <th>จัดส่ง</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingCsv.rows.map((r) => {
+                  const p = r.policy;
+                  const netDue = Math.max(0, p.prem - p.disc);
+                  const isPaid = Boolean(r.payment && r.payment.amount >= netDue - 0.01);
+                  const isPartial = Boolean(r.payment && !isPaid && r.payment.amount > 0);
+                  return (
+                    <tr key={p.id}>
+                      <td>
+                        <strong>{p.name}</strong>
+                        <div className="text-muted" style={{ fontSize: 11.5 }}>{p.pno || '-'}</div>
+                        {(r.isRenewLinked || r.isPaired || r.hasAttachments) && (
+                          <div className="flex-gap mt-8" style={{ gap: 4 }}>
+                            {r.isRenewLinked && <span className="badge b-renewed" style={{ fontSize: 10 }}>สายต่ออายุ</span>}
+                            {r.isPaired && <span className="badge b-prb" style={{ fontSize: 10 }}>คู่ พ.ร.บ.</span>}
+                            {r.hasAttachments && <span className="badge b-gray" style={{ fontSize: 10 }}>📎 ชื่อไฟล์เดิม</span>}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div>{p.type}</div>
+                        <div className="text-muted" style={{ fontSize: 11.5 }}>{getCoName(p)}{p.repair ? ` • ${p.repair}` : ''}</div>
+                      </td>
+                      <td style={{ fontSize: 12 }}>{p.plate || p.model || '-'}</td>
+                      <td style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{fmtDateTh(p.sd)} – {fmtDateTh(p.ed)}</td>
+                      <td className="text-right fw-800">{fmtMoney(p.prem, 2)}</td>
+                      <td className="text-right">{fmtMoney(p.payco, 2)}</td>
+                      <td>
+                        <span className={`badge ${isPaid ? 'b-paid' : isPartial ? 'b-partial' : 'b-unpaid'}`} style={{ fontSize: 10.5 }}>
+                          {isPaid ? 'ชำระครบ' : isPartial ? 'บางส่วน' : 'ค้างชำระ'}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: 12 }}>{p.ship}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Modal>
+      )}
 
       {pendingImport && (
         <ConfirmModal

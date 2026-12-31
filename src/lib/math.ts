@@ -1,4 +1,4 @@
-import { AppSettings, BillingRecord, PaymentSummary, Policy, QuoteDraft } from '../types';
+import { AppSettings, BillingPayload, BillingRecord, PaymentSummary, Policy, QuoteDraft } from '../types';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -321,6 +321,95 @@ export function buildCustomerHistory(
     totalRemaining: round2(totalRemaining),
     billingRecords
   };
+}
+
+export function bahtText(amount: number): string {
+  const totalSatang = Math.round(Math.max(0, num(amount)) * 100);
+  const baht = Math.floor(totalSatang / 100);
+  const satang = totalSatang % 100;
+  if (baht === 0 && satang === 0) return 'ศูนย์บาทถ้วน';
+
+  const digits = ['', 'หนึ่ง', 'สอง', 'สาม', 'สี่', 'ห้า', 'หก', 'เจ็ด', 'แปด', 'เก้า'];
+  const positions = ['', 'สิบ', 'ร้อย', 'พัน', 'หมื่น', 'แสน'];
+
+  const readChunk = (n: number, forceEd = false): string => {
+    const s = String(n);
+    const len = s.length;
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      const d = Number(s[i]);
+      if (d === 0) continue;
+      const pos = len - 1 - i;
+      if (pos === 1) {
+        if (d === 1) out += 'สิบ';
+        else if (d === 2) out += 'ยี่สิบ';
+        else out += `${digits[d]}สิบ`;
+      } else if (pos === 0) {
+        out += d === 1 && (len > 1 || forceEd) ? 'เอ็ด' : digits[d];
+      } else {
+        out += `${digits[d]}${positions[pos]}`;
+      }
+    }
+    return out;
+  };
+
+  const readInt = (n: number): string => {
+    if (n === 0) return '';
+    if (n >= 1000000) {
+      const high = Math.floor(n / 1000000);
+      const low = n % 1000000;
+      return `${readInt(high)}ล้าน${low > 0 ? readChunk(low, true) : ''}`;
+    }
+    return readChunk(n, false);
+  };
+
+  const bahtPart = baht > 0 ? `${readInt(baht)}บาท` : '';
+  const satangPart = satang === 0 ? 'ถ้วน' : `${readChunk(satang, false)}สตางค์`;
+  return `${bahtPart}${satangPart}`;
+}
+
+export function buildBillingLineText(bill: BillingPayload, settings: AppSettings): string {
+  const lines = [
+    'ใบวางบิล / แจ้งยอดชำระค่าเบี้ยประกันภัย',
+    'ตอบโจทย์ประกันภัย (INSURE-HUB)',
+    '────────────────────',
+    `เลขที่เอกสาร: ${bill.billNo}`,
+    `วันที่ออกเอกสาร: ${fmtDateTh(bill.date)}`,
+    `ครบกำหนดชำระ: ${fmtDateTh(bill.dueDate)}`,
+    `เรียน คุณ${bill.customerName || '-'}`,
+    '────────────────────',
+    'รายละเอียดกรมธรรม์:'
+  ];
+
+  bill.items.forEach((it, i) => {
+    // PRB hides policy number per business specification
+    const title = it.type === 'พ.ร.บ.'
+      ? `พ.ร.บ. ${it.coName}`
+      : `${it.type} ${it.coName}${it.pno ? ` (${it.pno})` : ''}`;
+    const platePart = it.plate ? ` [ทะเบียน ${it.plate}]` : '';
+    lines.push(`${i + 1}. ${title}${platePart} — ${fmtMoney(it.net, 2)} บาท`);
+  });
+
+  lines.push('────────────────────');
+  if (bill.extraDiscAmt > 0) {
+    lines.push(`รวมก่อนส่วนลดท้ายบิล: ${fmtMoney(bill.subtotal, 2)} บาท`);
+    lines.push(`ส่วนลดท้ายบิล: -${fmtMoney(bill.extraDiscAmt, 2)} บาท`);
+  }
+  lines.push(`ยอดสุทธิที่ต้องชำระ: ${fmtMoney(bill.grandTotal, 2)} บาท`);
+  lines.push(`(${bahtText(bill.grandTotal)})`);
+  lines.push('────────────────────');
+  lines.push('ช่องทางการชำระเงิน:');
+  lines.push(`• ธนาคาร / ช่องทาง: ${bill.payeeBank || settings.payee_bank || '-'}`);
+  lines.push(`• เลขที่บัญชี: ${bill.payeeAcc || settings.payee_acc || '-'}`);
+  lines.push(`• ชื่อบัญชี: ${bill.payeeName || settings.payee_name || '-'}`);
+  if (bill.note.trim()) {
+    lines.push(`หมายเหตุ: ${bill.note.trim()}`);
+  }
+  lines.push('────────────────────');
+  lines.push('ขอแสดงความนับถือ');
+  lines.push(`${settings.exec_name}`);
+  lines.push(`เลขที่ใบอนุญาต: ${settings.license_no || '-'} | โทร: ${settings.phone || '-'}`);
+  return lines.join('\n');
 }
 
 export function calcStampAndVat(netRaw: number | string) {

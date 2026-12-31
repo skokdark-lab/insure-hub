@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { AppSettings, BillingItem, BillingPayload, BillingRecord, Policy } from '../types';
 import {
   addDaysIso,
+  buildBillingLineText,
   calcPaymentSummary,
   downloadBlob,
   fmtDateTh,
@@ -121,25 +122,58 @@ export const BillingTab: React.FC<{
   function handleCopyLine() {
     if (!itemsBuilt.length) { onToast('กรุณาเลือกอย่างน้อย 1 รายการ', 'warn'); return; }
     const bill = buildPayload(nextBillNo);
-    const lines = [
-      `🧾 ใบวางบิล ${bill.billNo} (ตอบโจทย์ประกันภัย)`,
-      `เรียน คุณ${bill.customerName}`,
-      `ครบกำหนด: ${fmtDateTh(bill.dueDate)}`,
-      '--------------------'
-    ];
-    bill.items.forEach((it, i) => {
-      // PRB hides policy number per handoff specification
-      const title = it.type === 'พ.ร.บ.' ? `พ.ร.บ. ${it.coName}` : `${it.type} ${it.coName}${it.pno ? ` (${it.pno})` : ''}`;
-      lines.push(`${i + 1}) ${title} — ${fmtMoney(it.net, 2)} บ.`);
-    });
-    if (bill.extraDiscAmt > 0) lines.push(`ส่วนลดท้ายบิล: -${fmtMoney(bill.extraDiscAmt, 2)} บ.`);
-    lines.push(`ยอดสุทธิที่ต้องชำระ: ${fmtMoney(bill.grandTotal, 2)} บาท`);
-    lines.push(`โอนเข้า: ${bill.payeeBank} | ${bill.payeeAcc} (${bill.payeeName})`);
+    const text = buildBillingLineText(bill, settings);
 
     navigator.clipboard
-      .writeText(lines.join('\n'))
-      .then(() => onToast('คัดลอกข้อความใบวางบิลส่ง LINE แล้ว', 'ok'))
+      .writeText(text)
+      .then(() => onToast('คัดลอกข้อความใบวางบิลทางการสำหรับ LINE แล้ว', 'ok'))
       .catch(() => onToast('คัดลอกอัตโนมัติไม่สำเร็จ', 'err'));
+  }
+
+  function handlePrintPreview() {
+    if (!previewBill) return;
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(iframe);
+
+    const doc = iframe.contentWindow?.document;
+    if (!doc) {
+      document.body.removeChild(iframe);
+      onToast('ไม่สามารถเปิดหน้าต่างพิมพ์ได้', 'err');
+      return;
+    }
+
+    doc.open();
+    doc.write(
+      `<!doctype html><html><head><title>${previewBill.bill.billNo}</title>` +
+      `<style>@page{size:A4 portrait;margin:6mm;}body{margin:0;padding:0;text-align:center;background:#fff;}img{width:100%;max-width:100%;height:auto;display:block;margin:0 auto;}</style>` +
+      `</head><body><img id="bill-img" src="${previewBill.url}" alt="${previewBill.bill.billNo}" /></body></html>`
+    );
+    doc.close();
+
+    const img = doc.getElementById('bill-img') as HTMLImageElement | null;
+    const triggerPrint = () => {
+      try {
+        iframe.contentWindow?.focus();
+        iframe.contentWindow?.print();
+      } finally {
+        setTimeout(() => {
+          if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+        }, 1200);
+      }
+    };
+    if (img && !img.complete) {
+      img.onload = triggerPrint;
+      img.onerror = triggerPrint;
+    } else {
+      setTimeout(triggerPrint, 120);
+    }
   }
 
   async function handleExportAndSave() {
@@ -379,19 +413,24 @@ export const BillingTab: React.FC<{
           size="wide"
           onClose={() => setPreviewBill(null)}
           footer={
-            <button
-              className="btn btn-mint"
-              type="button"
-              onClick={() => {
-                previewBill.canvas.toBlob((blob) => {
-                  if (!blob) return;
-                  downloadBlob(`${previewBill.bill.billNo}.png`, blob, 'image/png');
-                  onToast(`ดาวน์โหลด ${previewBill.bill.billNo}.png แล้ว`, 'ok');
-                });
-              }}
-            >
-              ⬇ ดาวน์โหลดรูป PNG
-            </button>
+            <>
+              <button className="btn btn-cyan" type="button" onClick={handlePrintPreview}>
+                🖨️ พิมพ์ / บันทึก PDF (A4)
+              </button>
+              <button
+                className="btn btn-mint"
+                type="button"
+                onClick={() => {
+                  previewBill.canvas.toBlob((blob) => {
+                    if (!blob) return;
+                    downloadBlob(`${previewBill.bill.billNo}.png`, blob, 'image/png');
+                    onToast(`ดาวน์โหลด ${previewBill.bill.billNo}.png แล้ว`, 'ok');
+                  });
+                }}
+              >
+                ⬇ ดาวน์โหลดรูป PNG
+              </button>
+            </>
           }
         >
           <div className="preview-canvas-wrap">

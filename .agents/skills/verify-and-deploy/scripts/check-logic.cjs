@@ -462,7 +462,59 @@ async function main() {
     assert.equal(emptyH.billingRecords.length, 0);
   }
 
-  console.log('Pure logic assertions PASSED (12 test groups)');
+  // 13. bahtText & buildBillingLineText (formal format + PRB masking)
+  {
+    assert.equal(math.bahtText(0), 'ศูนย์บาทถ้วน');
+    assert.equal(math.bahtText(1), 'หนึ่งบาทถ้วน');
+    assert.equal(math.bahtText(11), 'สิบเอ็ดบาทถ้วน');
+    assert.equal(math.bahtText(21), 'ยี่สิบเอ็ดบาทถ้วน');
+    assert.equal(math.bahtText(101), 'หนึ่งร้อยเอ็ดบาทถ้วน');
+    assert.equal(math.bahtText(1000), 'หนึ่งพันบาทถ้วน');
+    assert.equal(math.bahtText(1000000), 'หนึ่งล้านบาทถ้วน');
+    assert.equal(math.bahtText(1000001), 'หนึ่งล้านเอ็ดบาทถ้วน');
+    assert.equal(math.bahtText(1234.5), 'หนึ่งพันสองร้อยสามสิบสี่บาทห้าสิบสตางค์');
+    assert.equal(math.bahtText(100.01), 'หนึ่งร้อยบาทหนึ่งสตางค์');
+    assert.equal(math.bahtText(21.21), 'ยี่สิบเอ็ดบาทยี่สิบเอ็ดสตางค์');
+    assert.equal(math.bahtText(0.5), 'ห้าสิบสตางค์');
+
+    const billText = math.buildBillingLineText({
+      billNo: 'BL-6912-001',
+      date: '2026-12-31',
+      dueDate: '2027-01-07',
+      customerName: 'ทดสอบ ทางการ',
+      customerPhone: '081-000-0000',
+      items: [
+        { id: '1', type: 'ประกันรถยนต์', coName: 'เทเวศ', pno: 'AUTO-12345', plate: '1กข 1234', ed: '2027-12-31', amount: 15000, discount: 0, net: 15000 },
+        { id: '2', type: 'พ.ร.บ.', coName: 'กรุงเทพ', pno: 'PRB-SECRET-999', plate: '1กข 1234', ed: '2027-12-31', amount: 645.21, discount: 0, net: 645.21 }
+      ],
+      subtotal: 15645.21,
+      extraDiscAmt: 0,
+      grandTotal: 15645.21,
+      payeeName: 'คุณขจรศักดิ์ เอื้อเฟื้อ',
+      payeeBank: 'ธ.กสิกรไทย',
+      payeeAcc: '000-0-00000-0',
+      note: 'กรุณาส่งสลิปหลังโอน'
+    }, {
+      exec_name: 'คุณขจรศักดิ์ เอื้อเฟื้อ',
+      license_no: 'ว00001/2569',
+      phone: '089-000-0000',
+      payee_name: 'คุณขจรศักดิ์ เอื้อเฟื้อ',
+      payee_bank: 'ธ.กสิกรไทย',
+      payee_acc: '000-0-00000-0',
+      default_comm: 15,
+      alert_days: 45,
+      quote_draft: null
+    });
+
+    assert.match(billText, /ใบวางบิล \/ แจ้งยอดชำระค่าเบี้ยประกันภัย/);
+    assert.match(billText, /AUTO-12345/);
+    assert.match(billText, /พ\.ร\.บ\. กรุงเทพ/);
+    assert.ok(!billText.includes('PRB-SECRET-999'), 'PRB policy number must be hidden in Billing Note LINE text');
+    assert.match(billText, /หนึ่งหมื่นห้าพันหกร้อยสี่สิบห้าบาทยี่สิบเอ็ดสตางค์/);
+    assert.match(billText, /ขอแสดงความนับถือ/);
+  }
+
+  console.log('Pure logic assertions PASSED (13 test groups)');
 }
 
 main()

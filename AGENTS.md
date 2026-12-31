@@ -29,7 +29,8 @@
 - **โลโก้ทางการ:** `/logo.jpg` และไอคอน PWA `/icon-192.png`, `/icon-512.png` (ห้ามเปลี่ยนกลับเป็นกล่องตัวหนังสือ `IH` หรือลิงก์ `/icon.svg` แทนโลโก้จริง)
 - **ดีไซน์:** **Neubrutalism** บังคับโหมดสว่าง ฟอนต์ `IBM Plex Sans Thai` ขอบดำ `3px` เงาดำแข็ง `4px` และ `.hide` ต้องใช้ `!important`
 - รูปเอกสารส่งออก PNG (ใบเสนอราคา / ใบวางบิล) ต้องคงสไตล์ Neubrutalism พร้อมโลโก้ทางการ
-- **PWA Cache Safety:** คงค่า `skipWaiting: true`, `clientsClaim: true`, `cleanupOutdatedCaches: true` ใน `vite.config.ts`, `Cache-Control: no-cache, no-store, must-revalidate` สำหรับ `sw.js`/`index.html` ใน `vercel.json`, และ `controllerchange` auto-reload ใน `src/main.tsx`
+- **PWA Cache Safety & Update Popup:** คงค่า `skipWaiting: true`, `clientsClaim: true`, `cleanupOutdatedCaches: true` และ `globIgnores: ['**/version.json']` ใน `vite.config.ts`, `Cache-Control: no-cache, no-store, must-revalidate` สำหรับ `sw.js`/`index.html`/`version.json` ใน `vercel.json`, และ `<UpdateNotifier />` (แจ้งเตือนป๊อปอัปเมื่อมีเวอร์ชันใหม่โดยไม่รีเฟรชขัดจังหวะฟอร์ม)
+- **ทุกครั้งที่มีการอัปเดตฟีเจอร์/แก้ไขสำคัญ:** ให้อัปเดต `src/releaseNotes.json` (`version`, `summary`, `highlights`) เพื่อให้ป๊อปอัปแจ้งเตือนหน้าเว็บแสดงรายละเอียดถูกต้อง
 
 ## 5. Mandatory Verification & Deploy Policy
 - **ทุกครั้งที่มีการแก้ไขโค้ด** ต้องเรียกใช้สกิล **`verify-and-deploy`** ให้ผ่านครบ **6 ด่าน** (TypeScript, AST Hook Check, ESLint `--max-warnings=0`, Pure Logic Assertions, Production Build, Security Scan + 4-Aspect Review)

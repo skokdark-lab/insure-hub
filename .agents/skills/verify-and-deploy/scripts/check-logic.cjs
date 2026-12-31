@@ -183,7 +183,22 @@ async function main() {
     assert.equal(rows[0].policy.asset, 'ทุนซ่อม 500,000 บาท');
   }
 
-  console.log('Pure logic assertions PASSED (7 test groups)');
+  // 8. src/releaseNotes.json schema check
+  {
+    const notesPath = path.join(ROOT, 'src', 'releaseNotes.json');
+    const notes = JSON.parse(fs.readFileSync(notesPath, 'utf8'));
+    assert.equal(typeof notes.version, 'string');
+    assert.ok(notes.version.trim().length > 0, 'releaseNotes.version must be non-empty');
+    assert.equal(typeof notes.summary, 'string');
+    assert.ok(notes.summary.trim().length > 0, 'releaseNotes.summary must be non-empty');
+    assert.ok(Array.isArray(notes.highlights) && notes.highlights.length > 0, 'releaseNotes.highlights must be non-empty array');
+    for (const h of notes.highlights) {
+      assert.equal(typeof h, 'string');
+      assert.ok(h.trim().length > 0);
+    }
+  }
+
+  console.log('Pure logic assertions PASSED (8 test groups)');
 }
 
 main()

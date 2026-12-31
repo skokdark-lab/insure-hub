@@ -60,8 +60,8 @@ Add new assertions in `check-logic.cjs` whenever modifying business calculations
 ```
 Verify:
 - Build exits `0`.
-- `dist/sw.js` contains `skipWaiting`, `clientsClaim`, and `cleanupOutdatedCaches`.
-- `dist/logo.jpg`, `dist/icon-192.png`, `dist/icon-512.png`, and `dist/manifest.webmanifest` exist.
+- `dist/sw.js` contains `skipWaiting`, `clientsClaim`, and `cleanupOutdatedCaches` — and does **NOT** precache `version.json`.
+- `dist/version.json`, `dist/logo.jpg`, `dist/icon-192.png`, `dist/icon-512.png`, and `dist/manifest.webmanifest` exist.
 
 ## Gate 6 — Security Scan, 4-Aspect Review, Selective Git Push & Vercel READY
 

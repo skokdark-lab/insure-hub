@@ -12,7 +12,7 @@
       ]
     },
     {
-      "source": "/(sw\\.js|registerSW\\.js|index\\.html|manifest\\.webmanifest)",
+      "source": "/(sw\\.js|registerSW\\.js|index\\.html|manifest\\.webmanifest|version\\.json)",
       "headers": [
         { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
       ]

@@ -166,7 +166,7 @@ export default function App() {
     const years = Object.keys(yearSet).sort().reverse();
     const filtered = activePolicies.filter((p) => dashYear === 'all' || policyYearLabel(p.sd || p.ed) === dashYear);
 
-    let totPrem = 0, totDisc = 0, totComm = 0, totPayCo = 0, totUnpaid = 0, unpaidCount = 0;
+    let totPrem = 0, totNetDue = 0, totCollected = 0, totDisc = 0, totComm = 0, totPayCo = 0, totUnpaid = 0, unpaidCount = 0;
     const byType: Record<string, number> = { 'ประกันรถยนต์': 0, 'พ.ร.บ.': 0, 'อัคคีภัย': 0 };
     const byCo: Record<string, number> = {};
     const byAgent: Record<string, number> = {};
@@ -175,6 +175,8 @@ export default function App() {
     filtered.forEach((p) => {
       const ps = calcPaymentSummary(p);
       totPrem += p.prem;
+      totNetDue += ps.netDue;
+      totCollected += ps.paidAmt;
       totDisc += p.disc;
       totComm += calcPayCompany(p.prem, p.net, p.comm).commAmt;
       totPayCo += p.payco;
@@ -190,6 +192,9 @@ export default function App() {
       }
     });
 
+    const collectPct = totNetDue > 0 ? Math.min(100, Math.round((totCollected / totNetDue) * 100)) : 0;
+    const avgCommPct = totPrem > 0 ? ((totComm / totPrem) * 100).toFixed(1) : '0.0';
+
     const monthsArr = Object.keys(byMonth).sort().slice(-12).map((ym) => ({
       label: THAI_MONTHS[Number(ym.slice(5, 7)) - 1] || ym.slice(5, 7),
       value: round2(byMonth[ym])
@@ -203,6 +208,10 @@ export default function App() {
       years,
       filtered,
       totPrem,
+      totNetDue,
+      totCollected,
+      collectPct,
+      avgCommPct,
       totDisc,
       totComm,
       totPayCo,
@@ -633,21 +642,111 @@ export default function App() {
             </div>
 
             <div className="grid grid-4 mb-12">
-              <div className="kpi-card card-yellow"><div className="kpi-label">เบี้ยรวมทั้งหมด</div><div className="kpi-val">{fmtMoney(dashData.totPrem, 0)}</div><div className="kpi-sub">{dashData.filtered.length} กรมธรรม์</div></div>
-              <div className="kpi-card card-mint"><div className="kpi-label">ค่าคอมมิชชั่นรวม</div><div className="kpi-val">{fmtMoney(dashData.totComm, 0)}</div><div className="kpi-sub">คำนวณจากเบี้ยสุทธิ</div></div>
-              <div className="kpi-card card-cyan"><div className="kpi-label">ยอดชำระบริษัท</div><div className="kpi-val">{fmtMoney(dashData.totPayCo, 0)}</div><div className="kpi-sub">เบี้ยรวม − ค่าคอม</div></div>
-              <div className="kpi-card card-coral"><div className="kpi-label">ค้างชำระ / บางส่วน</div><div className="kpi-val">{fmtMoney(dashData.totUnpaid, 0)}</div><div className="kpi-sub">{dashData.unpaidCount} ใบ • ใกล้หมด {soonList.length} ใบ</div></div>
+              <div className="kpi-card card-yellow">
+                <div className="kpi-top">
+                  <div className="kpi-label">เบี้ยรวมทั้งหมด</div>
+                  <span className="kpi-ico">💰</span>
+                </div>
+                <div className="kpi-val">{fmtMoney(dashData.totPrem, 0)} บ.</div>
+                <div className="kpi-sub">{dashData.filtered.length} กรมธรรม์</div>
+              </div>
+              <div className="kpi-card card-mint">
+                <div className="kpi-top">
+                  <div className="kpi-label">ค่าคอมมิชชั่นรวม</div>
+                  <span className="kpi-ico">📈</span>
+                </div>
+                <div className="kpi-val">{fmtMoney(dashData.totComm, 0)} บ.</div>
+                <div className="kpi-sub">เฉลี่ย {dashData.avgCommPct}% ของเบี้ยรวม</div>
+              </div>
+              <div className="kpi-card card-cyan">
+                <div className="kpi-top">
+                  <div className="kpi-label">ยอดชำระบริษัท</div>
+                  <span className="kpi-ico">🏢</span>
+                </div>
+                <div className="kpi-val">{fmtMoney(dashData.totPayCo, 0)} บ.</div>
+                <div className="kpi-sub">เบี้ยรวม − ค่าคอม</div>
+              </div>
+              <button
+                type="button"
+                className="kpi-card card-coral kpi-clickable"
+                onClick={() => {
+                  setSearch(''); setFType(''); setFCo(''); setFAgent(''); setFShip(''); setFSoon(false);
+                  setFPay('open');
+                  setTab('policies');
+                }}
+              >
+                <div className="kpi-top">
+                  <div className="kpi-label">ค้างชำระ / บางส่วน</div>
+                  <span className="kpi-ico">⚠️</span>
+                </div>
+                <div className="kpi-val">{fmtMoney(dashData.totUnpaid, 0)} บ.</div>
+                <div className="kpi-sub">{dashData.unpaidCount} ใบ • ใกล้หมด {soonList.length} ใบ</div>
+                <span className="kpi-cue">ดูรายการ →</span>
+              </button>
+            </div>
+
+            <div className="collection-card">
+              <div className="flex-between">
+                <strong style={{ fontSize: 14 }}>📊 อัตราการเก็บเบี้ยสุทธิ: {dashData.collectPct}%</strong>
+                <span style={{ fontSize: 12.5, fontWeight: 700 }}>
+                  เก็บแล้ว {fmtMoney(dashData.totCollected, 0)} บ. • ค้างเก็บ {fmtMoney(dashData.totUnpaid, 0)} บ.
+                </span>
+              </div>
+              <div className="collection-track" role="progressbar" aria-valuenow={dashData.collectPct} aria-valuemin={0} aria-valuemax={100}>
+                <div className="collection-fill" style={{ width: `${dashData.collectPct}%`, borderRight: dashData.collectPct > 0 && dashData.collectPct < 100 ? '3px solid #111111' : 'none' }} />
+              </div>
+              <div className="tiny">คิดจากยอดสุทธิหลังหักส่วนลด ({fmtMoney(dashData.totNetDue, 0)} บ.) — สีเขียวคือรับชำระแล้ว สีชมพูคือยอดค้างเก็บ</div>
             </div>
 
             <div className="grid grid-3 mb-12">
-              <div className="kpi-card"><div className="kpi-label">ส่วนลดเบี้ยรายคันรวม</div><div className="kpi-val">{fmtMoney(dashData.totDisc, 0)} บ.</div><div className="kpi-sub">ลดให้แล้ว {dashData.discItems.length} รายการ</div></div>
-              <div className="kpi-card"><div className="kpi-label">ใกล้หมดอายุ (≤ {alertDays} วัน)</div><div className="kpi-val">{soonList.length} ใบ</div><div className="kpi-sub">ไม่นับใบที่ต่ออายุแล้ว</div></div>
-              <div className="kpi-card"><div className="kpi-label">เอกสารยังไม่จัดส่ง</div><div className="kpi-val">{dashData.notShipped.length} ใบ</div><div className="kpi-sub">รอส่งกรมธรรม์ให้ลูกค้า</div></div>
+              <div className="kpi-card kpi-violet-soft">
+                <div className="kpi-top">
+                  <div className="kpi-label">ส่วนลดเบี้ยรายคันรวม</div>
+                  <span className="kpi-ico">🏷️</span>
+                </div>
+                <div className="kpi-val">{fmtMoney(dashData.totDisc, 0)} บ.</div>
+                <div className="kpi-sub">ลดให้แล้ว {dashData.discItems.length} รายการ</div>
+              </div>
+              <button
+                type="button"
+                className="kpi-card kpi-orange-soft kpi-clickable"
+                onClick={() => {
+                  setSearch(''); setFType(''); setFCo(''); setFAgent(''); setFPay(''); setFShip('');
+                  setFSoon(true);
+                  setViewMode('single');
+                  setTab('policies');
+                }}
+              >
+                <div className="kpi-top">
+                  <div className="kpi-label">ใกล้หมดอายุ (≤ {alertDays} วัน)</div>
+                  <span className="kpi-ico">⏰</span>
+                </div>
+                <div className="kpi-val">{soonList.length} ใบ</div>
+                <div className="kpi-sub">ไม่นับใบที่ต่ออายุแล้ว</div>
+                <span className="kpi-cue">ดูรายการ →</span>
+              </button>
+              <button
+                type="button"
+                className="kpi-card kpi-sky-soft kpi-clickable"
+                onClick={() => {
+                  setSearch(''); setFType(''); setFCo(''); setFAgent(''); setFPay(''); setFSoon(false);
+                  setFShip('ยังไม่ส่ง');
+                  setTab('policies');
+                }}
+              >
+                <div className="kpi-top">
+                  <div className="kpi-label">เอกสารยังไม่จัดส่ง</div>
+                  <span className="kpi-ico">📦</span>
+                </div>
+                <div className="kpi-val">{dashData.notShipped.length} ใบ</div>
+                <div className="kpi-sub">รอส่งกรมธรรม์ให้ลูกค้า</div>
+                <span className="kpi-cue">ดูรายการ →</span>
+              </button>
             </div>
 
             <div className="grid grid-2">
               <div className="card">
-                <div className="section-title"><span>สัดส่วนเบี้ยตามประเภท</span></div>
+                <div className="dash-panel-head head-cyan"><span>🍩 สัดส่วนเบี้ยตามประเภท</span></div>
                 <DonutChart
                   segments={[
                     { label: 'ประกันรถยนต์', value: dashData.byType['ประกันรถยนต์'] || 0, color: '#2DE1FC' },
@@ -657,14 +756,14 @@ export default function App() {
                 />
               </div>
               <div className="card">
-                <div className="section-title"><span>กราฟเบี้ยรายเดือน</span><span className="sub">ตามวันเริ่มคุ้มครอง</span></div>
+                <div className="dash-panel-head head-mint"><span>📅 กราฟเบี้ยรายเดือน</span><span className="sub">ตามวันเริ่มคุ้มครอง</span></div>
                 <MonthlyBarChart items={dashData.monthsArr} color="#3CE39B" />
               </div>
             </div>
 
             <div className="grid grid-2">
               <div className="card">
-                <div className="section-title"><span>🏢 อันดับบริษัทประกัน</span></div>
+                <div className="dash-panel-head head-yellow"><span>🏢 อันดับบริษัทประกัน</span></div>
                 {dashData.coRanks.length ? dashData.coRanks.map((r) => (
                   <div className="rank-row" key={r.name}>
                     <div className="rank-row-head"><span>{r.name}</span><span>{fmtMoney(r.val, 0)} บ.</span></div>
@@ -673,7 +772,7 @@ export default function App() {
                 )) : <div className="text-muted">ยังไม่มีข้อมูล</div>}
               </div>
               <div className="card">
-                <div className="section-title"><span>🧑‍💼 อันดับตัวแทน</span></div>
+                <div className="dash-panel-head head-violet"><span>🧑‍💼 อันดับตัวแทน</span></div>
                 {dashData.agRanks.length ? dashData.agRanks.map((r) => (
                   <div className="rank-row" key={r.name}>
                     <div className="rank-row-head"><span>{r.name}</span><span>{fmtMoney(r.val, 0)} บ.</span></div>
@@ -684,7 +783,7 @@ export default function App() {
             </div>
 
             <div className="card">
-              <div className="section-title"><span>🔔 รายการต้องติดตามด่วน</span><span className="sub">ใกล้หมดอายุ / ค้างชำระ</span></div>
+              <div className="dash-panel-head head-orange"><span>🔔 รายการต้องติดตามด่วน</span><span className="sub">ใกล้หมดอายุ / ค้างชำระ</span></div>
               {soonList.length === 0 && dashData.unpaidCount === 0 ? (
                 <div className="empty-box" style={{ padding: 14 }}>✅ ไม่มีรายการค้างติดตาม</div>
               ) : (
@@ -692,7 +791,7 @@ export default function App() {
                   {soonList.slice(0, 5).map((p) => {
                     const d = daysUntil(p.ed) ?? 0;
                     return (
-                      <div className="card-flat mb-8 flex-between" key={`s-${p.id}`}>
+                      <div className="card-flat mb-8 flex-between followup-item is-soon" key={`s-${p.id}`}>
                         <div>
                           <strong>{p.name}</strong>{' '}
                           <span className="badge b-soon">หมดอายุ {d < 0 ? `เกิน ${Math.abs(d)} วัน` : `อีก ${d} วัน`}</span>
@@ -705,7 +804,7 @@ export default function App() {
                   {dashData.filtered.filter((p) => calcPaymentSummary(p).status !== 'paid').slice(0, 4).map((p) => {
                     const ps = calcPaymentSummary(p);
                     return (
-                      <div className="card-flat mb-8 flex-between" key={`u-${p.id}`}>
+                      <div className="card-flat mb-8 flex-between followup-item is-unpaid" key={`u-${p.id}`}>
                         <div>
                           <strong>{p.name}</strong>{' '}
                           <span className={`badge ${ps.status === 'partial' ? 'b-partial' : 'b-unpaid'}`}>
@@ -723,7 +822,7 @@ export default function App() {
 
             {dashData.discItems.length > 0 && (
               <div className="card">
-                <div className="section-title">
+                <div className="dash-panel-head head-coral">
                   <span>🏷️ สรุปส่วนลดเบี้ยรายคัน</span>
                   <span className="sub">รวม {fmtMoney(dashData.totDisc, 2)} บาท</span>
                 </div>

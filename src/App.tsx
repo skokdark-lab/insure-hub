@@ -4,17 +4,21 @@ import { AppSettings, BillingRecord, DEFAULT_SETTINGS, Policy, QuoteDraft, Quote
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   DashPeriod,
+  VehicleGroup,
   buildRenewalCompareDraft,
   calcInsurerRemittance,
   calcPayCompany,
   calcPaymentSummary,
   calcRenewalComparison,
+  countPoliciesByVehicle,
   daysUntil,
   fmtDateTh,
   fmtDiffLabel,
   fmtMoney,
   getCoName,
+  groupPoliciesByVehicle,
   matchesDashPeriod,
+  normalizePlateKey,
   num,
   policyYearLabel,
   round2
@@ -270,6 +274,11 @@ export default function App() {
     });
   }, [activePolicies, search, fType, fCo, fAgent, fPay, fShip, fSoon, alertDays]);
 
+  const filteredVehicleSummary = useMemo(
+    () => countPoliciesByVehicle(filteredPolicies),
+    [filteredPolicies]
+  );
+
   const filterAgents = useMemo(() => Array.from(new Set(activePolicies.map((p) => p.agent).filter(Boolean))), [activePolicies]);
   const filterCos = useMemo(() => Array.from(new Set(activePolicies.map((p) => getCoName(p)).filter(Boolean))), [activePolicies]);
 
@@ -308,7 +317,8 @@ export default function App() {
       const linked = activePolicies.find((other) => other.id === p.pair_id && !other.next_id);
       if (linked) return linked;
     }
-    if (p.type === 'ประกันรถยนต์' && p.plate.trim()) {
+    const plateKey = normalizePlateKey(p.plate);
+    if (p.type === 'ประกันรถยนต์' && plateKey) {
       return (
         activePolicies.find(
           (other) =>
@@ -316,7 +326,7 @@ export default function App() {
             !other.next_id &&
             other.type === 'พ.ร.บ.' &&
             other.name.trim() === p.name.trim() &&
-            other.plate.trim() === p.plate.trim()
+            normalizePlateKey(other.plate) === plateKey
         ) || null
       );
     }
@@ -468,6 +478,72 @@ export default function App() {
     );
   }
 
+  function renderVehicleGroup(group: VehicleGroup) {
+    if (group.policies.length === 1) {
+      return renderPolicyCard(group.policies[0], null);
+    }
+
+    if (group.policies.length === 2) {
+      const [a, b] = group.policies;
+      const isPairTypes =
+        (a.type === 'ประกันรถยนต์' && b.type === 'พ.ร.บ.') ||
+        (a.type === 'พ.ร.บ.' && b.type === 'ประกันรถยนต์');
+      if (isPairTypes && Boolean(a.next_id) === Boolean(b.next_id)) {
+        const main = a.type === 'พ.ร.บ.' ? b : a;
+        const prb = a.type === 'พ.ร.บ.' ? a : b;
+        return renderPolicyCard(main, prb);
+      }
+    }
+
+    const totalPrem = round2(group.policies.reduce((s, x) => s + x.prem, 0));
+    const byId: Record<string, Policy> = {};
+    group.policies.forEach((p) => { byId[p.id] = p; });
+    const consumed: Record<string, boolean> = {};
+    const innerCards: React.ReactNode[] = [];
+
+    group.policies.forEach((p) => {
+      if (consumed[p.id]) return;
+      let paired: Policy | null = null;
+      if (p.pair_id && byId[p.pair_id] && !consumed[p.pair_id]) {
+        paired = byId[p.pair_id];
+      } else {
+        paired = group.policies.find((other) =>
+          !consumed[other.id] &&
+          other.id !== p.id &&
+          Boolean(other.next_id) === Boolean(p.next_id) &&
+          ((p.type === 'ประกันรถยนต์' && other.type === 'พ.ร.บ.') || (p.type === 'พ.ร.บ.' && other.type === 'ประกันรถยนต์'))
+        ) || null;
+      }
+      if (paired) {
+        consumed[p.id] = true;
+        consumed[paired.id] = true;
+        const main = p.type === 'พ.ร.บ.' ? paired : p;
+        const prb = p.type === 'พ.ร.บ.' ? p : paired;
+        innerCards.push(renderPolicyCard(main, prb));
+      } else {
+        consumed[p.id] = true;
+        innerCards.push(renderPolicyCard(p, null));
+      }
+    });
+
+    return (
+      <div className="vehicle-group-card" key={group.key}>
+        <div className="vehicle-group-head">
+          <div className="flex-gap" style={{ gap: 6 }}>
+            <strong>🚗 ทะเบียน {group.plateLabel}</strong>
+            <span className="badge b-auto">นับ 1 คัน</span>
+            <span className="badge">{group.policies.length} กรมธรรม์</span>
+          </div>
+          <div className="flex-gap" style={{ gap: 6 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>{group.customerName}</span>
+            <span className="badge b-paid">{fmtMoney(totalPrem, 2)} บ.</span>
+          </div>
+        </div>
+        {innerCards}
+      </div>
+    );
+  }
+
   function renderPolicyListBody() {
     if (filteredPolicies.length === 0) {
       return <div className="empty-box">📭 ไม่พบรายการกรมธรรม์ตามเงื่อนไขที่เลือก</div>;
@@ -478,37 +554,7 @@ export default function App() {
     }
 
     if (viewMode === 'grouped') {
-      const byId: Record<string, Policy> = {};
-      filteredPolicies.forEach((p) => { byId[p.id] = p; });
-      const consumed: Record<string, boolean> = {};
-      const cards: React.ReactNode[] = [];
-
-      filteredPolicies.forEach((p) => {
-        if (consumed[p.id]) return;
-        let paired: Policy | null = null;
-        if (p.pair_id && byId[p.pair_id] && !consumed[p.pair_id]) {
-          paired = byId[p.pair_id];
-        } else if (p.plate) {
-          paired = filteredPolicies.find((other) =>
-            !consumed[other.id] &&
-            other.id !== p.id &&
-            other.name.trim() === p.name.trim() &&
-            other.plate.trim() === p.plate.trim() &&
-            ((p.type === 'ประกันรถยนต์' && other.type === 'พ.ร.บ.') || (p.type === 'พ.ร.บ.' && other.type === 'ประกันรถยนต์'))
-          ) || null;
-        }
-        if (paired) {
-          consumed[p.id] = true;
-          consumed[paired.id] = true;
-          const main = p.type === 'พ.ร.บ.' ? paired : p;
-          const prb = p.type === 'พ.ร.บ.' ? p : paired;
-          cards.push(renderPolicyCard(main, prb));
-        } else {
-          consumed[p.id] = true;
-          cards.push(renderPolicyCard(p, null));
-        }
-      });
-      return cards;
+      return groupPoliciesByVehicle(filteredPolicies).map(renderVehicleGroup);
     }
 
     if (viewMode === 'customer') {
@@ -520,14 +566,18 @@ export default function App() {
       });
       return Object.keys(byCust).sort().map((cust) => {
         const items = byCust[cust];
+        const custSummary = countPoliciesByVehicle(items);
         const sum = items.reduce((s, x) => s + x.prem, 0);
         return (
           <div className="card card-cream" style={{ padding: 12 }} key={cust}>
             <div className="flex-between mb-8">
-              <strong>👤 {cust} ({items.length} ใบ)</strong>
+              <strong>
+                👤 {cust} ({custSummary.vehicleCount} คัน
+                {custSummary.otherCount > 0 ? ` • อื่นๆ ${custSummary.otherCount}` : ''} • {items.length} ใบ)
+              </strong>
               <span className="badge b-paid">{fmtMoney(sum, 2)} บ.</span>
             </div>
-            {items.map((p) => renderPolicyCard(p, null))}
+            {groupPoliciesByVehicle(items).map(renderVehicleGroup)}
           </div>
         );
       });
@@ -1032,7 +1082,10 @@ export default function App() {
         {tab === 'policies' && (
           <div>
             <div className="flex-between mb-12">
-              <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>📁 รายการกรมธรรม์ ({filteredPolicies.length})</h2>
+              <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>
+                📁 รายการกรมธรรม์ ({filteredVehicleSummary.vehicleCount} คัน
+                {filteredVehicleSummary.otherCount > 0 ? ` • อื่นๆ ${filteredVehicleSummary.otherCount}` : ''} • {filteredPolicies.length} ใบ)
+              </h2>
               <div className="flex-gap">
                 <button className="btn btn-sm btn-yellow" type="button" onClick={() => { setEditTarget(null); setFormOpen(true); }}>
                   ＋ เพิ่มกรมธรรม์
@@ -1050,7 +1103,7 @@ export default function App() {
             <div className="card" style={{ padding: 12 }}>
               <div className="chips mb-8">
                 {([
-                  { k: 'grouped', l: 'รวมคู่ประกัน+พ.ร.บ.' },
+                  { k: 'grouped', l: 'รวมตามคันรถ (ทะเบียนเดียวกัน)' },
                   { k: 'single', l: 'แยกทีละใบ' },
                   { k: 'customer', l: 'ตามลูกค้า' },
                   { k: 'expMonth', l: 'ตามเดือนหมดอายุ' },

@@ -1,5 +1,5 @@
 import { COMPANIES, Policy, PolicyType } from '../types';
-import { calcPayCompany, calcStampAndVat, fmtMoney, num, round2, todayIso } from './math';
+import { calcPayCompany, calcStampAndVat, fmtMoney, normalizePlateKey, num, round2, todayIso } from './math';
 
 export interface ParsedCsvPayment {
   id: string;
@@ -117,10 +117,6 @@ function normalizeShip(raw: string): string {
   if (s.includes('ได้รับแล้ว')) return 'ได้รับแล้ว';
   if (s.includes('ส่งแล้ว')) return 'ส่งแล้ว';
   return 'ยังไม่ส่ง';
-}
-
-function normalizePlateKey(plate: string): string {
-  return plate.toLowerCase().replace(/[\s\-_.]+/g, '');
 }
 
 function sanitizeIdPart(raw: string): string {

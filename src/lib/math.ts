@@ -123,6 +123,119 @@ export function calcInsurerRemittance(policies: Policy[]): InsurerRemittanceRow[
   return Array.from(map.values()).sort((a, b) => b.payco - a.payco);
 }
 
+export function normalizePlateKey(plate: string): string {
+  return String(plate || '').trim().toLowerCase().replace(/[\s\-_.]+/g, '');
+}
+
+export interface VehicleGroup {
+  key: string;
+  isVehicle: boolean;
+  plateLabel: string;
+  customerName: string;
+  policies: Policy[];
+}
+
+export interface VehicleCountSummary {
+  vehicleCount: number;
+  otherCount: number;
+  policyCount: number;
+}
+
+export function groupPoliciesByVehicle(list: Policy[]): VehicleGroup[] {
+  const byId = new Map<string, Policy>();
+  list.forEach((p) => byId.set(p.id, p));
+
+  const groups: VehicleGroup[] = [];
+  const plateMap = new Map<string, VehicleGroup>();
+  const unplatedMap = new Map<string, VehicleGroup>();
+
+  list.forEach((p) => {
+    if (p.type === 'อัคคีภัย') {
+      groups.push({
+        key: `other:${p.id}`,
+        isVehicle: false,
+        plateLabel: '',
+        customerName: p.name || 'ไม่ระบุชื่อ',
+        policies: [p]
+      });
+      return;
+    }
+
+    let plateKey = normalizePlateKey(p.plate);
+    let displayPlate = p.plate.trim();
+    if (!plateKey && p.pair_id) {
+      const partner = byId.get(p.pair_id);
+      if (partner) {
+        plateKey = normalizePlateKey(partner.plate);
+        if (!displayPlate) displayPlate = partner.plate.trim();
+      }
+    }
+
+    if (plateKey) {
+      let g = plateMap.get(plateKey);
+      if (!g) {
+        g = {
+          key: `plate:${plateKey}`,
+          isVehicle: true,
+          plateLabel: displayPlate || p.plate.trim(),
+          customerName: p.name || 'ไม่ระบุชื่อ',
+          policies: []
+        };
+        plateMap.set(plateKey, g);
+        groups.push(g);
+      } else if (!g.plateLabel && displayPlate) {
+        g.plateLabel = displayPlate;
+      }
+      g.policies.push(p);
+      return;
+    }
+
+    if (p.pair_id) {
+      const partnerGroup = unplatedMap.get(p.pair_id);
+      if (partnerGroup) {
+        partnerGroup.policies.push(p);
+        unplatedMap.set(p.id, partnerGroup);
+        return;
+      }
+    }
+
+    const g: VehicleGroup = {
+      key: `unplated:${p.id}`,
+      isVehicle: true,
+      plateLabel: 'ไม่ระบุทะเบียน',
+      customerName: p.name || 'ไม่ระบุชื่อ',
+      policies: [p]
+    };
+    unplatedMap.set(p.id, g);
+    groups.push(g);
+  });
+
+  groups.forEach((g) => {
+    g.policies.sort((a, b) => {
+      const ar = a.next_id ? 1 : 0;
+      const br = b.next_id ? 1 : 0;
+      if (ar !== br) return ar - br;
+      const at = a.type === 'พ.ร.บ.' ? 1 : 0;
+      const bt = b.type === 'พ.ร.บ.' ? 1 : 0;
+      if (at !== bt) return at - bt;
+      return (b.sd || b.ed || '').localeCompare(a.sd || a.ed || '');
+    });
+  });
+
+  return groups;
+}
+
+export function countPoliciesByVehicle(list: Policy[]): VehicleCountSummary {
+  const groups = groupPoliciesByVehicle(list);
+  let vehicleCount = 0;
+  let otherCount = 0;
+  groups.forEach((g) => {
+    if (g.isVehicle) vehicleCount += 1;
+    else otherCount += 1;
+  });
+  return { vehicleCount, otherCount, policyCount: list.length };
+}
+
 export function calcStampAndVat(netRaw: number | string) {
   const net = Math.max(0, num(netRaw));
   const stamp = Math.ceil(net * 0.004);

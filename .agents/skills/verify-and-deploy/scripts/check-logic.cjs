@@ -360,7 +360,61 @@ async function main() {
     assert.equal(cmpDraft.plans[1].prem, 13800);
   }
 
-  console.log('Pure logic assertions PASSED (10 test groups)');
+  // 11. normalizePlateKey, groupPoliciesByVehicle & countPoliciesByVehicle
+  {
+    assert.equal(math.normalizePlateKey('1กข-1234 กทม.'), math.normalizePlateKey('1กข 1234 กทม'));
+    assert.equal(math.normalizePlateKey('  Ab-12_34  '), 'ab1234');
+    assert.equal(math.normalizePlateKey(''), '');
+
+    const mkVehPol = (over) => ({
+      id: 'v', pno: '', name: 'ลูกค้า ก', phone: '', mail: '', agent: '',
+      co: 'เทเวศ', other: '', type: 'ประกันรถยนต์', cover: 'ป.1', repair: 'ซ่อมอู่',
+      plate: '', model: '', asset: '', sd: '2026-01-01', ed: '2027-01-01',
+      net: 1000, stamp: 4, vat: 70.28, prem: 1074.28, disc: 0, comm: 15, payco: 924.28,
+      pay: 'โอน', inst: 1, ccd: '', cca: 0, ship: 'ยังไม่ส่ง', ship_via: '', ship_date: '', ship_no: '',
+      prev_id: '', next_id: '', pair_id: '', renew_meta: null, notes: '', deleted_at: null,
+      payments: [], docs: [],
+      ...over
+    });
+
+    // Auto + PRB with differently formatted same plate => 1 vehicle
+    const auto1 = mkVehPol({ id: 'a1', type: 'ประกันรถยนต์', plate: '1กข-1234 กท', sd: '2026-06-01' });
+    const prb1 = mkVehPol({ id: 'p1', type: 'พ.ร.บ.', plate: '1กข 1234 กท', sd: '2026-06-01' });
+    // Renewed old policy on same plate => still 1 vehicle
+    const oldAuto1 = mkVehPol({ id: 'a1_old', type: 'ประกันรถยนต์', plate: '1กข1234กท', sd: '2025-06-01', next_id: 'a1' });
+    // Second car (different plate)
+    const car2 = mkVehPol({ id: 'a2', type: 'ประกันรถยนต์', plate: '2ขค 9999 กท', sd: '2026-01-01' });
+    // Fire policy (non-vehicle)
+    const fire1 = mkVehPol({ id: 'f1', type: 'อัคคีภัย', plate: '', name: 'ลูกค้า ข' });
+
+    const list = [oldAuto1, prb1, auto1, car2, fire1];
+    const groups = math.groupPoliciesByVehicle(list);
+    const summary = math.countPoliciesByVehicle(list);
+
+    assert.equal(summary.vehicleCount, 2);
+    assert.equal(summary.otherCount, 1);
+    assert.equal(summary.policyCount, 5);
+
+    const g1 = groups.find((g) => g.key === 'plate:1กข1234กท');
+    assert.ok(g1);
+    assert.equal(g1.policies.length, 3);
+    // Active Auto first, active PRB second, renewed old Auto last
+    assert.deepEqual(g1.policies.map((x) => x.id), ['a1', 'p1', 'a1_old']);
+
+    // Unplated Auto + paired PRB via pair_id => counts as 1 vehicle
+    const uAuto = mkVehPol({ id: 'ua1', type: 'ประกันรถยนต์', plate: '', pair_id: 'up1' });
+    const uPrb = mkVehPol({ id: 'up1', type: 'พ.ร.บ.', plate: '', pair_id: 'ua1' });
+    const uSummary = math.countPoliciesByVehicle([uAuto, uPrb]);
+    assert.equal(uSummary.vehicleCount, 1);
+    assert.equal(uSummary.otherCount, 0);
+    assert.equal(uSummary.policyCount, 2);
+
+    // Two unrelated unplated policies => count as 2 separate vehicles
+    const uOther = mkVehPol({ id: 'ua2', type: 'ประกันรถยนต์', plate: '' });
+    assert.equal(math.countPoliciesByVehicle([uAuto, uOther]).vehicleCount, 2);
+  }
+
+  console.log('Pure logic assertions PASSED (11 test groups)');
 }
 
 main()

@@ -414,7 +414,55 @@ async function main() {
     assert.equal(math.countPoliciesByVehicle([uAuto, uOther]).vehicleCount, 2);
   }
 
-  console.log('Pure logic assertions PASSED (11 test groups)');
+  // 12. normalizeCustomerKey & buildCustomerHistory
+  {
+    assert.equal(math.normalizeCustomerKey('  คุณสมชาย   ใจดี '), 'คุณสมชาย ใจดี');
+    assert.equal(math.normalizeCustomerKey(''), '');
+
+    const mkPol = (over) => ({
+      id: 'h', pno: '', name: 'คุณสมชาย  ใจดี', phone: '', mail: '', agent: '',
+      co: 'เทเวศ', other: '', type: 'ประกันรถยนต์', cover: 'ป.1', repair: 'ซ่อมอู่',
+      plate: '1กข-1234 กท', model: '', asset: '', sd: '2026-01-01', ed: '2027-01-01',
+      net: 1000, stamp: 4, vat: 70.28, prem: 10000, disc: 0, comm: 15, payco: 8500,
+      pay: 'โอน', inst: 1, ccd: '', cca: 0, ship: 'ยังไม่ส่ง', ship_via: '', ship_date: '', ship_no: '',
+      prev_id: '', next_id: '', pair_id: '', renew_meta: null, notes: '', deleted_at: null,
+      payments: [], docs: [],
+      ...over
+    });
+
+    const histPolicies = [
+      mkPol({ id: 'h_old', sd: '2025-01-01', prem: 12000, disc: 200, next_id: 'h_new', phone: '081-111-1111', payments: [{ amount: 11800, voided_at: null }] }),
+      mkPol({ id: 'h_new', name: 'คุณสมชาย ใจดี', plate: '1กข 1234 กท', sd: '2026-01-01', prem: 10000, disc: 500, mail: '123 กทม', payments: [{ amount: 4000, voided_at: null }] }),
+      mkPol({ id: 'h_del', deleted_at: '2026-06-01T00:00:00Z', prem: 99999 }),
+      mkPol({ id: 'h_other', name: 'ลูกค้าคนอื่น', prem: 5000 })
+    ];
+    const histBills = [
+      { id: 'b1', bill_no: 'BL-6901-001', bill_date: '2026-01-02', due_date: '2026-01-09', customer_name: 'คุณสมชาย ใจดี', grand_total: 5500, payload: {}, created_at: '' },
+      { id: 'b2', bill_no: 'BL-6901-002', bill_date: '2026-01-03', due_date: '2026-01-10', customer_name: 'ลูกค้าคนอื่น', grand_total: 5000, payload: {}, created_at: '' }
+    ];
+
+    const h = math.buildCustomerHistory(histPolicies, 'คุณสมชาย ใจดี', histBills);
+    assert.equal(h.policies.length, 2);
+    assert.equal(h.policies[0].id, 'h_new');
+    assert.equal(h.phone, '081-111-1111');
+    assert.equal(h.mail, '123 กทม');
+    assert.equal(h.vehicleSummary.vehicleCount, 1);
+    assert.equal(h.activeCount, 1);
+    assert.equal(h.renewedCount, 1);
+    assert.equal(h.totalPrem, 22000);
+    assert.equal(h.totalDisc, 700);
+    assert.equal(h.totalPaid, 15800);
+    assert.equal(h.totalRemaining, 5500);
+    assert.equal(h.billingRecords.length, 1);
+    assert.equal(h.billingRecords[0].bill_no, 'BL-6901-001');
+
+    const emptyH = math.buildCustomerHistory(histPolicies, 'ไม่มีชื่อนี้', histBills);
+    assert.equal(emptyH.policies.length, 0);
+    assert.equal(emptyH.totalPrem, 0);
+    assert.equal(emptyH.billingRecords.length, 0);
+  }
+
+  console.log('Pure logic assertions PASSED (12 test groups)');
 }
 
 main()

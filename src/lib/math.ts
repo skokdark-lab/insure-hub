@@ -1,4 +1,4 @@
-import { AppSettings, PaymentSummary, Policy, QuoteDraft } from '../types';
+import { AppSettings, BillingRecord, PaymentSummary, Policy, QuoteDraft } from '../types';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -234,6 +234,93 @@ export function countPoliciesByVehicle(list: Policy[]): VehicleCountSummary {
     else otherCount += 1;
   });
   return { vehicleCount, otherCount, policyCount: list.length };
+}
+
+export function normalizeCustomerKey(name: string): string {
+  return String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export interface CustomerHistorySummary {
+  name: string;
+  phone: string;
+  mail: string;
+  policies: Policy[];
+  vehicles: VehicleGroup[];
+  vehicleSummary: VehicleCountSummary;
+  activeCount: number;
+  renewedCount: number;
+  totalPrem: number;
+  totalDisc: number;
+  totalPaid: number;
+  totalRemaining: number;
+  billingRecords: BillingRecord[];
+}
+
+export function buildCustomerHistory(
+  policies: Policy[],
+  customerName: string,
+  billing: BillingRecord[] = []
+): CustomerHistorySummary {
+  const rawTarget = String(customerName || '').trim();
+  const isUnnamed = !rawTarget || rawTarget === 'ไม่ระบุชื่อ';
+  const targetKey = normalizeCustomerKey(rawTarget);
+
+  const matched = policies
+    .filter((p) => {
+      if (p.deleted_at) return false;
+      const pName = String(p.name || '').trim();
+      if (isUnnamed) return !pName || pName === 'ไม่ระบุชื่อ';
+      return normalizeCustomerKey(pName) === targetKey;
+    })
+    .sort((a, b) => {
+      const dateCmp = (b.sd || b.ed || '').localeCompare(a.sd || a.ed || '');
+      if (dateCmp !== 0) return dateCmp;
+      return (a.next_id ? 1 : 0) - (b.next_id ? 1 : 0);
+    });
+
+  let totalPrem = 0;
+  let totalDisc = 0;
+  let totalPaid = 0;
+  let totalRemaining = 0;
+  let activeCount = 0;
+  let renewedCount = 0;
+  let phone = '';
+  let mail = '';
+
+  matched.forEach((p) => {
+    const ps = calcPaymentSummary(p);
+    totalPrem += num(p.prem);
+    totalDisc += num(p.disc);
+    totalPaid += ps.paidAmt;
+    totalRemaining += ps.remaining;
+    if (p.next_id) renewedCount += 1;
+    else activeCount += 1;
+    if (!phone && p.phone.trim()) phone = p.phone.trim();
+    if (!mail && p.mail.trim()) mail = p.mail.trim();
+  });
+
+  const displayName = matched.find((p) => p.name.trim())?.name.trim() || rawTarget || 'ไม่ระบุชื่อ';
+  const billingRecords = billing.filter((b) => {
+    const bName = String(b.customer_name || '').trim();
+    if (isUnnamed) return !bName || bName === 'ไม่ระบุชื่อ';
+    return normalizeCustomerKey(bName) === targetKey;
+  });
+
+  return {
+    name: displayName,
+    phone,
+    mail,
+    policies: matched,
+    vehicles: groupPoliciesByVehicle(matched),
+    vehicleSummary: countPoliciesByVehicle(matched),
+    activeCount,
+    renewedCount,
+    totalPrem: round2(totalPrem),
+    totalDisc: round2(totalDisc),
+    totalPaid: round2(totalPaid),
+    totalRemaining: round2(totalRemaining),
+    billingRecords
+  };
 }
 
 export function calcStampAndVat(netRaw: number | string) {

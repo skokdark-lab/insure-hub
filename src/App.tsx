@@ -37,6 +37,7 @@ import { RenewalModal } from './components/RenewalModal';
 import { CompareTab } from './components/CompareTab';
 import { BillingTab } from './components/BillingTab';
 import { SettingsTab } from './components/SettingsTab';
+import { CustomerHistoryModal } from './components/CustomerHistoryModal';
 import { ConfirmModal, DonutChart, LightboxModal, MonthlyBarChart, ToastItem, ToastStack } from './components/ui';
 
 type TabKey = 'home' | 'policies' | 'compare' | 'billing' | 'settings';
@@ -74,6 +75,7 @@ export default function App() {
   const [renewPolicyId, setRenewPolicyId] = useState<string | null>(null);
   const [renewInitialPlan, setRenewInitialPlan] = useState<QuotePlan | null>(null);
   const [incomingCompareDraft, setIncomingCompareDraft] = useState<QuoteDraft | null>(null);
+  const [historyCustomer, setHistoryCustomer] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Policy | null>(null);
   const [cancelRenewTarget, setCancelRenewTarget] = useState<Policy | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string; isPdf?: boolean } | null>(null);
@@ -339,6 +341,10 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function openCustomerHistory(name: string) {
+    setHistoryCustomer(String(name || '').trim() || 'ไม่ระบุชื่อ');
+  }
+
   function renderPolicyCard(p: Policy, pairedPrb: Policy | null) {
     const ps = calcPaymentSummary(p);
     const prbPs = pairedPrb ? calcPaymentSummary(pairedPrb) : null;
@@ -381,7 +387,23 @@ export default function App() {
               {p.ship === 'ได้รับแล้ว' && <span className="badge b-ship">📦 ได้รับแล้ว</span>}
               {p.ship === 'ส่งแล้ว' && <span className="badge b-ship">🚚 ส่งแล้ว</span>}
             </div>
-            <div className="policy-name">{p.name || 'ไม่ระบุชื่อ'}</div>
+            <div className="policy-name-row">
+              <button
+                type="button"
+                className="cust-name-btn"
+                title="กดดูประวัติกรมธรรม์ทั้งหมดของลูกค้ารายนี้"
+                onClick={() => openCustomerHistory(p.name)}
+              >
+                {p.name || 'ไม่ระบุชื่อ'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost cust-hist-btn"
+                onClick={() => openCustomerHistory(p.name)}
+              >
+                📜 ประวัติ
+              </button>
+            </div>
             <div className="policy-sub">
               {p.plate ? `🚗 ${p.plate} • ` : ''}
               {p.model ? `${p.model} • ` : ''}
@@ -535,7 +557,14 @@ export default function App() {
             <span className="badge">{group.policies.length} กรมธรรม์</span>
           </div>
           <div className="flex-gap" style={{ gap: 6 }}>
-            <span style={{ fontSize: 12.5, fontWeight: 700 }}>{group.customerName}</span>
+            <button
+              type="button"
+              className="co-link-btn"
+              style={{ fontSize: 12.5 }}
+              onClick={() => openCustomerHistory(group.customerName)}
+            >
+              {group.customerName}
+            </button>
             <span className="badge b-paid">{fmtMoney(totalPrem, 2)} บ.</span>
           </div>
         </div>
@@ -571,11 +600,25 @@ export default function App() {
         return (
           <div className="card card-cream" style={{ padding: 12 }} key={cust}>
             <div className="flex-between mb-8">
-              <strong>
+              <button
+                type="button"
+                className="co-link-btn"
+                style={{ fontSize: 15 }}
+                onClick={() => openCustomerHistory(cust)}
+              >
                 👤 {cust} ({custSummary.vehicleCount} คัน
                 {custSummary.otherCount > 0 ? ` • อื่นๆ ${custSummary.otherCount}` : ''} • {items.length} ใบ)
-              </strong>
-              <span className="badge b-paid">{fmtMoney(sum, 2)} บ.</span>
+              </button>
+              <div className="flex-gap" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-yellow"
+                  onClick={() => openCustomerHistory(cust)}
+                >
+                  📜 ดูประวัติลูกค้า
+                </button>
+                <span className="badge b-paid">{fmtMoney(sum, 2)} บ.</span>
+              </div>
             </div>
             {groupPoliciesByVehicle(items).map(renderVehicleGroup)}
           </div>
@@ -1026,7 +1069,7 @@ export default function App() {
                     return (
                       <div className="card-flat mb-8 flex-between followup-item is-soon" key={`s-${p.id}`}>
                         <div>
-                          <strong>{p.name}</strong>{' '}
+                          <button type="button" className="co-link-btn" onClick={() => openCustomerHistory(p.name)}>{p.name}</button>{' '}
                           <span className="badge b-soon">หมดอายุ {d < 0 ? `เกิน ${Math.abs(d)} วัน` : `อีก ${d} วัน`}</span>
                           {p.renew_meta?.quote && <span className="badge b-partial" style={{ marginLeft: 4 }}>⏳ เสนอราคาแล้ว</span>}
                           <div className="text-muted" style={{ fontSize: 12.5 }}>{getCoName(p)} • {p.plate || p.type} • หมด {fmtDateTh(p.ed)}</div>
@@ -1040,7 +1083,7 @@ export default function App() {
                     return (
                       <div className="card-flat mb-8 flex-between followup-item is-unpaid" key={`u-${p.id}`}>
                         <div>
-                          <strong>{p.name}</strong>{' '}
+                          <button type="button" className="co-link-btn" onClick={() => openCustomerHistory(p.name)}>{p.name}</button>{' '}
                           <span className={`badge ${ps.status === 'partial' ? 'b-partial' : 'b-unpaid'}`}>
                             {ps.status === 'partial' ? 'ชำระบางส่วน' : 'ค้างชำระ'} {fmtMoney(ps.remaining, 0)} บ.
                           </span>
@@ -1066,7 +1109,7 @@ export default function App() {
                     <tbody>
                       {dashData.discItems.map((p) => (
                         <tr key={p.id}>
-                          <td>{p.name}</td>
+                          <td><button type="button" className="co-link-btn" onClick={() => openCustomerHistory(p.name)}>{p.name}</button></td>
                           <td>{getCoName(p)} {p.plate || p.type}</td>
                           <td className="text-right fw-800">{fmtMoney(p.disc, 2)}</td>
                         </tr>
@@ -1258,6 +1301,25 @@ export default function App() {
           busy={modalBusy}
           onCancel={() => setCancelRenewTarget(null)}
           onConfirm={confirmCancelRenewal}
+        />
+      )}
+
+      {historyCustomer && (
+        <CustomerHistoryModal
+          customerName={historyCustomer}
+          policies={policies}
+          billing={billing}
+          alertDays={alertDays}
+          onClose={() => setHistoryCustomer(null)}
+          onOpenPayment={(id) => setPayPolicyId(id)}
+          onOpenEdit={(pol) => { setEditTarget(pol); setFormOpen(true); }}
+          onOpenRenew={(pol) => { setRenewInitialPlan(null); setRenewPolicyId(pol.id); }}
+          onFilterCustomerPolicies={(name) => {
+            setFType(''); setFCo(''); setFAgent(''); setFPay(''); setFShip(''); setFSoon(false);
+            setSearch(name);
+            setTab('policies');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         />
       )}
 

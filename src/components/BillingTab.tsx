@@ -12,8 +12,8 @@ import {
   todayIso
 } from '../lib/math';
 import { drawBillingCanvas } from '../lib/canvas';
-import { saveBillingRecord } from '../lib/db';
-import { Modal } from './ui';
+import { deleteBillingRecord, saveBillingRecord } from '../lib/db';
+import { ConfirmModal, Modal } from './ui';
 
 function computeNextBillNo(history: BillingRecord[]): string {
   const now = new Date();
@@ -61,6 +61,8 @@ export const BillingTab: React.FC<{
   const [itemDiscounts, setItemDiscounts] = useState<Record<string, string>>({});
   const [deselected, setDeselected] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BillingRecord | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [previewBill, setPreviewBill] = useState<{ bill: BillingPayload; url: string; canvas: HTMLCanvasElement } | null>(null);
 
@@ -160,6 +162,22 @@ export const BillingTab: React.FC<{
       onToast(err instanceof Error ? err.message : 'บันทึกใบวางบิลไม่สำเร็จ', 'err');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function confirmDeleteBill() {
+    if (!deleteTarget) return;
+    setDeleteBusy(true);
+    try {
+      const billNo = deleteTarget.bill_no;
+      await deleteBillingRecord(deleteTarget.id);
+      setDeleteTarget(null);
+      onToast(`ลบประวัติใบวางบิล ${billNo} เรียบร้อย`, 'ok');
+      await onSavedBill();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'ลบประวัติใบวางบิลไม่สำเร็จ', 'err');
+    } finally {
+      setDeleteBusy(false);
     }
   }
 
@@ -318,9 +336,14 @@ export const BillingTab: React.FC<{
                     <td>{h.customer_name}</td>
                     <td className="text-right fw-800">{fmtMoney(h.grand_total, 2)}</td>
                     <td>
-                      <button className="btn btn-sm btn-cyan" type="button" onClick={() => showCanvas(h.payload)}>
-                        เปิด PNG
-                      </button>
+                      <div className="flex-gap" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        <button className="btn btn-sm btn-cyan" type="button" onClick={() => showCanvas(h.payload)}>
+                          เปิด PNG
+                        </button>
+                        <button className="btn btn-sm btn-coral" type="button" onClick={() => setDeleteTarget(h)}>
+                          🗑️ ลบ
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -329,6 +352,26 @@ export const BillingTab: React.FC<{
           </div>
         )}
       </div>
+
+      {deleteTarget && (
+        <ConfirmModal
+          title="ยืนยันลบประวัติใบวางบิล"
+          message={
+            <>
+              ต้องการลบประวัติใบวางบิล <strong>{deleteTarget.bill_no}</strong> ของ{' '}
+              <strong>{deleteTarget.customer_name || '-'}</strong> (ยอดสุทธิ{' '}
+              <strong>{fmtMoney(deleteTarget.grand_total, 2)} บาท</strong>) หรือไม่?
+              <br />
+              <span className="text-muted">ลบแล้วไม่สามารถกู้คืนได้ (ไม่กระทบข้อมูลกรมธรรม์หรือยอดชำระจริง)</span>
+            </>
+          }
+          okLabel="ลบประวัติ"
+          okClass="btn-coral"
+          busy={deleteBusy}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={confirmDeleteBill}
+        />
+      )}
 
       {previewBill && (
         <Modal

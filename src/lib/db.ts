@@ -328,6 +328,11 @@ export async function saveBillingRecord(payload: BillingPayload): Promise<void> 
   if (error) throw error;
 }
 
+export async function deleteBillingRecord(id: string): Promise<void> {
+  const { error } = await client().from('billing_history').delete().eq('id', id);
+  if (error) throw error;
+}
+
 /* ---------- Legacy JSON Migration Helper ---------- */
 export async function importLegacyJson(rawList: Array<Record<string, unknown>>): Promise<number> {
   const sb = client();

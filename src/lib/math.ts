@@ -71,6 +71,58 @@ export function policyYearLabel(iso: string): string {
   return `${String(y).slice(-2)}-${String(y + 1).slice(-2)}`;
 }
 
+export type DashPeriod = 'all' | 'month' | 'quarter' | 'year';
+
+export function matchesDashPeriod(iso: string, period: DashPeriod, nowDate: Date = new Date()): boolean {
+  if (period === 'all') return true;
+  if (!iso) return false;
+  const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  if (!Number.isFinite(y) || !Number.isFinite(mo) || mo < 1 || mo > 12) return false;
+  const nowY = nowDate.getFullYear();
+  const nowM = nowDate.getMonth() + 1;
+  if (period === 'year') return y === nowY;
+  if (period === 'month') return y === nowY && mo === nowM;
+  if (period === 'quarter') return y === nowY && Math.floor((mo - 1) / 3) === Math.floor((nowM - 1) / 3);
+  return true;
+}
+
+export interface InsurerRemittanceRow {
+  co: string;
+  count: number;
+  prem: number;
+  comm: number;
+  payco: number;
+  collectedPayco: number;
+  unpaidCount: number;
+}
+
+export function calcInsurerRemittance(policies: Policy[]): InsurerRemittanceRow[] {
+  const map = new Map<string, InsurerRemittanceRow>();
+  policies.forEach((p) => {
+    const co = getCoName(p);
+    let row = map.get(co);
+    if (!row) {
+      row = { co, count: 0, prem: 0, comm: 0, payco: 0, collectedPayco: 0, unpaidCount: 0 };
+      map.set(co, row);
+    }
+    const commAmt = calcPayCompany(p.prem, p.net, p.comm).commAmt;
+    const ps = calcPaymentSummary(p);
+    row.count += 1;
+    row.prem = round2(row.prem + num(p.prem));
+    row.comm = round2(row.comm + commAmt);
+    row.payco = round2(row.payco + num(p.payco));
+    if (ps.status === 'paid') {
+      row.collectedPayco = round2(row.collectedPayco + num(p.payco));
+    } else {
+      row.unpaidCount += 1;
+    }
+  });
+  return Array.from(map.values()).sort((a, b) => b.payco - a.payco);
+}
+
 export function calcStampAndVat(netRaw: number | string) {
   const net = Math.max(0, num(netRaw));
   const stamp = Math.ceil(net * 0.004);

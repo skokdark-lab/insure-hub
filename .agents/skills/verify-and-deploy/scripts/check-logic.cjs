@@ -198,7 +198,70 @@ async function main() {
     }
   }
 
-  console.log('Pure logic assertions PASSED (8 test groups)');
+  // 9. matchesDashPeriod & calcInsurerRemittance
+  {
+    const nowQ4 = new Date('2026-12-15T12:00:00');
+    assert.equal(math.matchesDashPeriod('', 'all', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('', 'month', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('bad-date', 'year', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('2026-13-01', 'year', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('2026-12-01', 'month', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('2026-11-30', 'month', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('2025-12-01', 'month', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('2026-10-01', 'quarter', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('2026-11-15', 'quarter', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('2026-12-31', 'quarter', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('2026-09-30', 'quarter', nowQ4), false);
+    assert.equal(math.matchesDashPeriod('2026-01-01', 'year', nowQ4), true);
+    assert.equal(math.matchesDashPeriod('2025-12-31', 'year', nowQ4), false);
+
+    const nowQ1 = new Date('2026-02-10T12:00:00');
+    assert.equal(math.matchesDashPeriod('2026-01-01', 'quarter', nowQ1), true);
+    assert.equal(math.matchesDashPeriod('2026-03-31', 'quarter', nowQ1), true);
+    assert.equal(math.matchesDashPeriod('2026-04-01', 'quarter', nowQ1), false);
+
+    assert.deepEqual(math.calcInsurerRemittance([]), []);
+
+    const mkPol = (over) => ({
+      id: 'x', pno: '', name: '', phone: '', mail: '', agent: '',
+      co: 'เทเวศ', other: '', type: 'ประกันรถยนต์', cover: 'ป.1', repair: 'ซ่อมอู่',
+      plate: '', model: '', asset: '', sd: '2026-12-01', ed: '2027-12-01',
+      net: 1000, stamp: 4, vat: 70.28, prem: 1074.28, disc: 0, comm: 15, payco: 924.28,
+      pay: 'โอน', inst: 1, ccd: '', cca: 0, ship: 'ยังไม่ส่ง', ship_via: '', ship_date: '', ship_no: '',
+      prev_id: '', next_id: '', pair_id: '', renew_meta: null, notes: '', deleted_at: null,
+      payments: [], docs: [],
+      ...over
+    });
+
+    const remit = math.calcInsurerRemittance([
+      mkPol({ id: 'p1', co: 'เทเวศ', net: 1000, prem: 1074.28, comm: 15, payco: 924.28, payments: [{ amount: 1074.28, voided_at: null }] }),
+      mkPol({ id: 'p2', co: 'เทเวศ', net: 2000, prem: 2148.56, comm: 10, payco: 1948.56, payments: [] }),
+      mkPol({ id: 'p3', co: 'อื่นๆ', other: 'บริษัทนอก', net: 5000, prem: 5371.40, comm: 12, payco: 4771.40, payments: [{ amount: 5371.40, voided_at: null }] }),
+      mkPol({ id: 'p4', co: 'กรุงเทพ', net: 500, prem: 537.14, comm: 15, payco: 462.14, payments: [{ amount: 200, voided_at: null }] })
+    ]);
+
+    assert.equal(remit.length, 3);
+    // Sorted descending by payco: บริษัทนอก (4771.40) > เทเวศ (2872.84) > กรุงเทพ (462.14)
+    assert.equal(remit[0].co, 'บริษัทนอก');
+    assert.equal(remit[0].count, 1);
+    assert.equal(remit[0].payco, 4771.4);
+    assert.equal(remit[0].collectedPayco, 4771.4);
+    assert.equal(remit[0].unpaidCount, 0);
+
+    assert.equal(remit[1].co, 'เทเวศ');
+    assert.equal(remit[1].count, 2);
+    assert.equal(remit[1].prem, 3222.84);
+    assert.equal(remit[1].comm, 350);
+    assert.equal(remit[1].payco, 2872.84);
+    assert.equal(remit[1].collectedPayco, 924.28);
+    assert.equal(remit[1].unpaidCount, 1);
+
+    assert.equal(remit[2].co, 'กรุงเทพ');
+    assert.equal(remit[2].collectedPayco, 0);
+    assert.equal(remit[2].unpaidCount, 1);
+  }
+
+  console.log('Pure logic assertions PASSED (9 test groups)');
 }
 
 main()

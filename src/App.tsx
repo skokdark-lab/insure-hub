@@ -3,12 +3,15 @@ import type { Session } from '@supabase/supabase-js';
 import { AppSettings, BillingRecord, DEFAULT_SETTINGS, Policy, QuoteDraft, TYPES } from './types';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
+  DashPeriod,
+  calcInsurerRemittance,
   calcPayCompany,
   calcPaymentSummary,
   daysUntil,
   fmtDateTh,
   fmtMoney,
   getCoName,
+  matchesDashPeriod,
   policyYearLabel,
   round2
 } from './lib/math';
@@ -46,6 +49,7 @@ export default function App() {
 
   // Filters & view state
   const [dashYear, setDashYear] = useState('all');
+  const [dashPeriod, setDashPeriod] = useState<DashPeriod>('all');
   const [viewMode, setViewMode] = useState<ViewMode>('grouped');
   const [search, setSearch] = useState('');
   const [fType, setFType] = useState('');
@@ -164,7 +168,11 @@ export default function App() {
     const yearSet: Record<string, boolean> = {};
     activePolicies.forEach((p) => { yearSet[policyYearLabel(p.sd || p.ed)] = true; });
     const years = Object.keys(yearSet).sort().reverse();
-    const filtered = activePolicies.filter((p) => dashYear === 'all' || policyYearLabel(p.sd || p.ed) === dashYear);
+    const filtered = activePolicies.filter((p) => {
+      const refDate = p.sd || p.ed;
+      const yearOk = dashYear === 'all' || policyYearLabel(refDate) === dashYear;
+      return yearOk && matchesDashPeriod(refDate, dashPeriod);
+    });
 
     let totPrem = 0, totNetDue = 0, totCollected = 0, totDisc = 0, totComm = 0, totPayCo = 0, totUnpaid = 0, unpaidCount = 0;
     const byType: Record<string, number> = { 'ประกันรถยนต์': 0, 'พ.ร.บ.': 0, 'อัคคีภัย': 0 };
@@ -194,6 +202,8 @@ export default function App() {
 
     const collectPct = totNetDue > 0 ? Math.min(100, Math.round((totCollected / totNetDue) * 100)) : 0;
     const avgCommPct = totPrem > 0 ? ((totComm / totPrem) * 100).toFixed(1) : '0.0';
+    const remittanceRows = calcInsurerRemittance(filtered);
+    const totCollectedPayco = round2(remittanceRows.reduce((s, r) => s + r.collectedPayco, 0));
 
     const monthsArr = Object.keys(byMonth).sort().slice(-12).map((ym) => ({
       label: THAI_MONTHS[Number(ym.slice(5, 7)) - 1] || ym.slice(5, 7),
@@ -215,6 +225,8 @@ export default function App() {
       totDisc,
       totComm,
       totPayCo,
+      totCollectedPayco,
+      remittanceRows,
       totUnpaid,
       unpaidCount,
       byType,
@@ -224,7 +236,7 @@ export default function App() {
       notShipped,
       discItems
     };
-  }, [activePolicies, dashYear]);
+  }, [activePolicies, dashYear, dashPeriod]);
 
   // Filtered policies list
   const filteredPolicies = useMemo(() => {
@@ -521,6 +533,18 @@ export default function App() {
 
   const maxCo = dashData.coRanks[0]?.val || 1;
   const maxAg = dashData.agRanks[0]?.val || 1;
+  const nowRef = new Date();
+  const beShort = String(nowRef.getFullYear() + 543).slice(-2);
+  const periodLabel =
+    dashPeriod === 'month'
+      ? `เดือน ${THAI_MONTHS[nowRef.getMonth()]} ${beShort}`
+      : dashPeriod === 'quarter'
+        ? `ไตรมาส ${Math.floor(nowRef.getMonth() / 3) + 1}/${beShort}`
+        : dashPeriod === 'year'
+          ? `ปี ${nowRef.getFullYear() + 543}`
+          : dashYear !== 'all'
+            ? `ปีกรมธรรม์ ${dashYear}`
+            : 'ทั้งหมด';
 
   return (
     <>
@@ -630,14 +654,38 @@ export default function App() {
               </div>
             )}
 
-            <div className="flex-between mb-12">
+            <div className="dash-filter-bar">
               <h2 style={{ margin: 0, fontSize: 19, fontWeight: 800 }}>📊 แดชบอร์ดสรุปยอด</h2>
-              <div className="flex-gap">
-                <label style={{ fontSize: 12.5, fontWeight: 700 }}>ปีกรมธรรม์:</label>
-                <select className="select input-sm" style={{ width: 'auto', minWidth: 130 }} value={dashYear} onChange={(e) => setDashYear(e.target.value)}>
-                  <option value="all">ทุกปีทั้งหมด</option>
-                  {dashData.years.map((y) => <option key={y} value={y}>ปี {y}</option>)}
-                </select>
+              <div className="dash-filter-controls">
+                <div className="chips" role="group" aria-label="ช่วงเวลาสรุปยอด">
+                  {([
+                    { k: 'all', l: 'ทั้งหมด' },
+                    { k: 'month', l: 'เดือนนี้' },
+                    { k: 'quarter', l: 'ไตรมาสนี้' },
+                    { k: 'year', l: 'ปีนี้' }
+                  ] as Array<{ k: DashPeriod; l: string }>).map((opt) => (
+                    <button
+                      key={opt.k}
+                      type="button"
+                      className={`chip-btn ${dashPeriod === opt.k && dashYear === 'all' ? 'active' : ''}`}
+                      onClick={() => { setDashPeriod(opt.k); setDashYear('all'); }}
+                    >
+                      {opt.l}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex-gap" style={{ gap: 6 }}>
+                  <label style={{ fontSize: 12.5, fontWeight: 700 }}>ปีกรมธรรม์:</label>
+                  <select
+                    className="select input-sm"
+                    style={{ width: 'auto', minWidth: 128 }}
+                    value={dashYear}
+                    onChange={(e) => { setDashYear(e.target.value); setDashPeriod('all'); }}
+                  >
+                    <option value="all">ทุกปีทั้งหมด</option>
+                    {dashData.years.map((y) => <option key={y} value={y}>ปี {y}</option>)}
+                  </select>
+                </div>
               </div>
             </div>
 
@@ -742,6 +790,79 @@ export default function App() {
                 <div className="kpi-sub">รอส่งกรมธรรม์ให้ลูกค้า</div>
                 <span className="kpi-cue">ดูรายการ →</span>
               </button>
+            </div>
+
+            <div className="card">
+              <div className="dash-panel-head head-cyan">
+                <span>🏦 สรุปยอดต้องโอนบริษัท (รายบริษัท)</span>
+                <span className="badge">{periodLabel} • รวม {fmtMoney(dashData.totPayCo, 2)} บ.</span>
+              </div>
+              {dashData.remittanceRows.length === 0 ? (
+                <div className="empty-box" style={{ padding: 14 }}>📭 ไม่มีรายการกรมธรรม์ในช่วงเวลาที่เลือก</div>
+              ) : (
+                <>
+                  <div className="table-wrap">
+                    <table className="neo-table">
+                      <thead>
+                        <tr>
+                          <th>บริษัทประกัน</th>
+                          <th className="text-right">จำนวน</th>
+                          <th className="text-right">เบี้ยรวม (บ.)</th>
+                          <th className="text-right">ค่าคอม (บ.)</th>
+                          <th className="text-right">ยอดต้องโอน (บ.)</th>
+                          <th>สถานะเก็บลูกค้า</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {dashData.remittanceRows.map((row) => (
+                          <tr key={row.co}>
+                            <td>
+                              <button
+                                type="button"
+                                className="co-link-btn"
+                                title={`ดูรายการกรมธรรม์บริษัท ${row.co}`}
+                                onClick={() => {
+                                  setSearch(''); setFType(''); setFAgent(''); setFPay(''); setFShip(''); setFSoon(false);
+                                  setFCo(row.co);
+                                  setTab('policies');
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }}
+                              >
+                                {row.co}
+                              </button>
+                            </td>
+                            <td className="text-right">{row.count} ใบ</td>
+                            <td className="text-right">{fmtMoney(row.prem, 2)}</td>
+                            <td className="text-right">{fmtMoney(row.comm, 2)}</td>
+                            <td className="text-right fw-800">{fmtMoney(row.payco, 2)}</td>
+                            <td>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                                <span className="badge b-paid">รับแล้วพร้อมโอน {fmtMoney(row.collectedPayco, 2)} บ.</span>
+                                {row.unpaidCount > 0 ? (
+                                  <span className="badge b-unpaid">รอเก็บลูกค้า {row.unpaidCount} ใบ</span>
+                                ) : (
+                                  <span className="badge b-gray">เก็บครบทุกใบ</span>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="remit-total-row">
+                          <td>รวมทั้งหมด</td>
+                          <td className="text-right">{dashData.filtered.length} ใบ</td>
+                          <td className="text-right">{fmtMoney(dashData.totPrem, 2)}</td>
+                          <td className="text-right">{fmtMoney(dashData.totComm, 2)}</td>
+                          <td className="text-right">{fmtMoney(dashData.totPayCo, 2)}</td>
+                          <td>รับแล้วพร้อมโอน {fmtMoney(dashData.totCollectedPayco, 2)} บ.</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                  <div className="tiny mt-8">กดชื่อบริษัทเพื่อกระโดดไปดูรายการกรมธรรม์ของบริษัทนั้นได้ทันที • &ldquo;รับแล้วพร้อมโอน&rdquo; นับเฉพาะใบที่ลูกค้าชำระครบแล้ว</div>
+                </>
+              )}
             </div>
 
             <div className="grid grid-2">

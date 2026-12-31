@@ -290,6 +290,43 @@ body {
 .head-orange { background: #FFBC70; }
 .head-coral { background: #FF9CB2; }
 
+/* Dashboard filter bar & insurer remittance table */
+.dash-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.dash-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.co-link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font);
+  font-size: inherit;
+  font-weight: 800;
+  color: var(--ink);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  text-align: left;
+}
+.co-link-btn:hover {
+  background: var(--yellow);
+}
+table.neo-table tfoot tr.remit-total-row td {
+  background: var(--yellow);
+  font-weight: 800;
+}
+
 /* Urgent follow-up rows */
 .followup-item.is-soon { border-left: 7px solid #FF9F43; background: #FFF8EE; }
 .followup-item.is-unpaid { border-left: 7px solid #FF6B8B; background: #FFF3F6; }

@@ -1,17 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { AppSettings, BillingRecord, DEFAULT_SETTINGS, Policy, QuoteDraft, TYPES } from './types';
+import { AppSettings, BillingRecord, DEFAULT_SETTINGS, Policy, QuoteDraft, QuotePlan, TYPES } from './types';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   DashPeriod,
+  buildRenewalCompareDraft,
   calcInsurerRemittance,
   calcPayCompany,
   calcPaymentSummary,
+  calcRenewalComparison,
   daysUntil,
   fmtDateTh,
+  fmtDiffLabel,
   fmtMoney,
   getCoName,
   matchesDashPeriod,
+  num,
   policyYearLabel,
   round2
 } from './lib/math';
@@ -64,6 +68,8 @@ export default function App() {
   const [editTarget, setEditTarget] = useState<Policy | null>(null);
   const [payPolicyId, setPayPolicyId] = useState<string | null>(null);
   const [renewPolicyId, setRenewPolicyId] = useState<string | null>(null);
+  const [renewInitialPlan, setRenewInitialPlan] = useState<QuotePlan | null>(null);
+  const [incomingCompareDraft, setIncomingCompareDraft] = useState<QuoteDraft | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Policy | null>(null);
   const [cancelRenewTarget, setCancelRenewTarget] = useState<Policy | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption: string; isPdf?: boolean } | null>(null);
@@ -297,12 +303,50 @@ export default function App() {
     }
   }
 
+  function findPairedPrb(p: Policy): Policy | null {
+    if (p.pair_id) {
+      const linked = activePolicies.find((other) => other.id === p.pair_id && !other.next_id);
+      if (linked) return linked;
+    }
+    if (p.type === 'ประกันรถยนต์' && p.plate.trim()) {
+      return (
+        activePolicies.find(
+          (other) =>
+            other.id !== p.id &&
+            !other.next_id &&
+            other.type === 'พ.ร.บ.' &&
+            other.name.trim() === p.name.trim() &&
+            other.plate.trim() === p.plate.trim()
+        ) || null
+      );
+    }
+    return null;
+  }
+
+  function openCompareForPolicy(p: Policy, customDraft?: QuoteDraft) {
+    setIncomingCompareDraft(customDraft || buildRenewalCompareDraft(p, findPairedPrb(p), settings));
+    setTab('compare');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function renderPolicyCard(p: Policy, pairedPrb: Policy | null) {
     const ps = calcPaymentSummary(p);
     const prbPs = pairedPrb ? calcPaymentSummary(pairedPrb) : null;
     const daysLeft = daysUntil(p.ed);
     const isSoon = !p.next_id && daysLeft !== null && daysLeft >= -30 && daysLeft <= alertDays;
     const isExpired = !p.next_id && daysLeft !== null && daysLeft < 0;
+    const savedQuote = !p.next_id ? p.renew_meta?.quote || null : null;
+    const savedQuotePrb = savedQuote && savedQuote.includePrb ? round2(num(savedQuote.prbPrem)) : 0;
+    const savedQuoteComp = savedQuote
+      ? calcRenewalComparison({
+          oldPrem: p.prem,
+          oldDisc: p.disc,
+          oldPrbPrem: savedQuote.includePrb && pairedPrb ? pairedPrb.prem : 0,
+          newPrem: savedQuote.picks.prem === 'old' ? p.prem : num(savedQuote.newVals.prem),
+          newDisc: savedQuote.picks.disc === 'old' ? p.disc : num(savedQuote.newVals.disc),
+          newPrbPrem: savedQuotePrb
+        })
+      : null;
     const typeCls = p.type === 'พ.ร.บ.' ? 'b-prb' : p.type === 'อัคคีภัย' ? 'b-fire' : 'b-auto';
 
     return (
@@ -318,6 +362,7 @@ export default function App() {
                 {ps.status === 'paid' ? '✓ ชำระครบแล้ว' : ps.status === 'partial' ? `◐ ชำระบางส่วน (${ps.pct}%)` : '! ค้างชำระ'}
               </span>
               {p.next_id && <span className="badge b-renewed">↻ ต่ออายุแล้ว</span>}
+              {savedQuote && <span className="badge b-partial">⏳ เสนอต่ออายุแล้ว</span>}
               {isExpired ? (
                 <span className="badge b-expired">หมดอายุ {Math.abs(daysLeft!)} วัน</span>
               ) : isSoon ? (
@@ -391,10 +436,29 @@ export default function App() {
           </div>
         )}
 
+        {savedQuote && savedQuoteComp && (
+          <div className="renew-quote-box">
+            <strong>⏳ ร่างเสนอต่ออายุ:</strong>{' '}
+            ยอดใหม่ <strong>{fmtMoney(savedQuoteComp.newGrandTotal, 2)} บ.</strong> ({fmtDiffLabel(savedQuoteComp.grandDiff, savedQuoteComp.grandPct)})
+            {savedQuote.validUntil ? ` • ยืนยันราคาถึง ${fmtDateTh(savedQuote.validUntil)}` : ''}
+          </div>
+        )}
+
         <div className="policy-actions">
           <button className="btn btn-sm btn-mint" type="button" onClick={() => setPayPolicyId(p.id)}>💰 ชำระเงิน</button>
           <button className="btn btn-sm btn-cyan" type="button" onClick={() => { setEditTarget(p); setFormOpen(true); }}>✏️ แก้ไข</button>
-          <button className="btn btn-sm btn-yellow" type="button" onClick={() => setRenewPolicyId(p.id)}>↻ เทียบรายละเอียด + ต่ออายุ</button>
+          <button
+            className="btn btn-sm btn-yellow"
+            type="button"
+            onClick={() => { setRenewInitialPlan(null); setRenewPolicyId(p.id); }}
+          >
+            {savedQuote ? '↻ ดูร่างเสนอ / ต่ออายุ' : '↻ เทียบรายละเอียด + ต่ออายุ'}
+          </button>
+          {!p.next_id && (
+            <button className="btn btn-sm btn-violet" type="button" onClick={() => openCompareForPolicy(p)}>
+              ⚖️ เทียบหลายเจ้า
+            </button>
+          )}
           {p.prev_id && (
             <button className="btn btn-sm btn-violet" type="button" onClick={() => setCancelRenewTarget(p)}>ยกเลิกต่ออายุ</button>
           )}
@@ -527,9 +591,7 @@ export default function App() {
 
   const payPolicy = payPolicyId ? policies.find((p) => p.id === payPolicyId) || null : null;
   const renewPolicy = renewPolicyId ? policies.find((p) => p.id === renewPolicyId) || null : null;
-  const renewPairedPrb = renewPolicy?.pair_id
-    ? policies.find((p) => p.id === renewPolicy.pair_id && !p.deleted_at && !p.next_id) || null
-    : null;
+  const renewPairedPrb = renewPolicy ? findPairedPrb(renewPolicy) : null;
 
   const maxCo = dashData.coRanks[0]?.val || 1;
   const maxAg = dashData.agRanks[0]?.val || 1;
@@ -916,9 +978,10 @@ export default function App() {
                         <div>
                           <strong>{p.name}</strong>{' '}
                           <span className="badge b-soon">หมดอายุ {d < 0 ? `เกิน ${Math.abs(d)} วัน` : `อีก ${d} วัน`}</span>
+                          {p.renew_meta?.quote && <span className="badge b-partial" style={{ marginLeft: 4 }}>⏳ เสนอราคาแล้ว</span>}
                           <div className="text-muted" style={{ fontSize: 12.5 }}>{getCoName(p)} • {p.plate || p.type} • หมด {fmtDateTh(p.ed)}</div>
                         </div>
-                        <button className="btn btn-sm btn-yellow" type="button" onClick={() => setRenewPolicyId(p.id)}>ต่ออายุ</button>
+                        <button className="btn btn-sm btn-yellow" type="button" onClick={() => { setRenewInitialPlan(null); setRenewPolicyId(p.id); }}>ต่ออายุ</button>
                       </div>
                     );
                   })}
@@ -1040,7 +1103,18 @@ export default function App() {
         )}
 
         {tab === 'compare' && (
-          <CompareTab settings={settings} onSaveDraft={handleSaveQuoteDraft} onToast={pushToast} />
+          <CompareTab
+            policies={policies}
+            settings={settings}
+            incomingDraft={incomingCompareDraft}
+            onConsumeIncomingDraft={() => setIncomingCompareDraft(null)}
+            onAdoptPlanForRenewal={(srcPol, plan) => {
+              setRenewInitialPlan(plan);
+              setRenewPolicyId(srcPol.id);
+            }}
+            onSaveDraft={handleSaveQuoteDraft}
+            onToast={pushToast}
+          />
         )}
 
         {tab === 'billing' && (
@@ -1092,7 +1166,14 @@ export default function App() {
         <RenewalModal
           oldPolicy={renewPolicy}
           pairedPrb={renewPairedPrb}
-          onClose={() => setRenewPolicyId(null)}
+          settings={settings}
+          initialPlan={renewInitialPlan}
+          onSendToCompare={(draft) => {
+            setRenewPolicyId(null);
+            setRenewInitialPlan(null);
+            openCompareForPolicy(renewPolicy, draft);
+          }}
+          onClose={() => { setRenewPolicyId(null); setRenewInitialPlan(null); }}
           onDone={() => refreshAll(false)}
           onToast={pushToast}
         />

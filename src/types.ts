@@ -29,10 +29,25 @@ export interface PolicyDoc {
   created_at?: string;
 }
 
+export type RenewalDiffKey = 'co' | 'cover' | 'repair' | 'asset' | 'pno' | 'net' | 'prem' | 'disc';
+
+export interface RenewalQuoteDraft {
+  savedAt: string;
+  validUntil: string;
+  sd: string;
+  ed: string;
+  includePrb: boolean;
+  prbPrem: number;
+  note: string;
+  picks: Record<RenewalDiffKey, 'old' | 'new'>;
+  newVals: Record<RenewalDiffKey, string>;
+}
+
 export interface RenewMeta {
   date: string;
   note: string;
   changes: Array<{ field: string; oldVal: string; newVal: string }>;
+  quote?: RenewalQuoteDraft | null;
 }
 
 export interface Policy {
@@ -94,6 +109,7 @@ export interface QuotePlan {
   bail: string;
   prem: number;
   prb: number;
+  isBaseline?: boolean;
 }
 
 export interface QuoteDraft {
@@ -104,6 +120,7 @@ export interface QuoteDraft {
   agentPhone: string;
   notes: string;
   plans: QuotePlan[];
+  sourcePolicyId?: string;
 }
 
 export interface BillingItem {

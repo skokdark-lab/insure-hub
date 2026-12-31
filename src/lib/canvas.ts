@@ -1,5 +1,5 @@
 import { AppSettings, BillingPayload, QuoteDraft } from '../types';
-import { fmtDateTh, fmtMoney, num, todayIso } from './math';
+import { RenewalProposalPayload, fmtDateTh, fmtDiffLabel, fmtMoney, num, round2, todayIso } from './math';
 
 const FONT = '"IBM Plex Sans Thai", "Noto Sans Thai", "Sarabun", system-ui, sans-serif';
 
@@ -42,6 +42,9 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
   const logo = await loadBrandLogo();
   const plans = draft.plans.filter((p) => p.co || num(p.prem) > 0);
   const count = Math.max(1, plans.length);
+  const baselineIdx = plans.findIndex((p) => p.isBaseline);
+  const hasBaseline = baselineIdx >= 0;
+  const baselineTotal = hasBaseline ? round2(num(plans[baselineIdx].prem) + num(plans[baselineIdx].prb)) : 0;
   const W = 1080;
   const rows: Array<{ key: keyof QuoteDraft['plans'][number] | 'total'; label: string; fmt?: 'm0' | 'm2' | 'total' }> = [
     { key: 'cover', label: 'ชั้นประกัน' },
@@ -57,7 +60,7 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
     { key: 'prb', label: 'เบี้ย พ.ร.บ.', fmt: 'm2' },
     { key: 'total', label: 'รวมทั้งสิ้น (บาท)', fmt: 'total' }
   ];
-  const H = 310 + rows.length * 48 + 200;
+  const H = 310 + rows.length * 48 + (hasBaseline ? 48 : 0) + 200;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -71,10 +74,10 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
   drawNeoBox(ctx, 36, 30, W - 72, 128, '#FFE14D', 6, 4);
   drawLogoBox(ctx, logo, 54, 44, 100);
   ctx.fillStyle = '#111';
-  ctx.fillRect(172, 52, 210, 30);
+  ctx.fillRect(172, 52, hasBaseline ? 268 : 210, 30);
   ctx.fillStyle = '#FFE14D';
   ctx.font = `800 15px ${FONT}`;
-  ctx.fillText('ใบเสนอราคา / QUOTATION', 186, 72);
+  ctx.fillText(hasBaseline ? 'ใบเสนอต่ออายุ / RENEWAL QUOTE' : 'ใบเสนอราคา / QUOTATION', 186, 72);
   ctx.fillStyle = '#111';
   ctx.font = `800 32px ${FONT}`;
   ctx.fillText('ตอบโจทย์ประกันภัย (INSURE-HUB)', 172, 118);
@@ -102,15 +105,19 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
     ctx.strokeStyle = '#FFF';
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(cx, tableY); ctx.lineTo(cx, tableY + 52); ctx.stroke();
-    ctx.fillStyle = '#FFF';
+    ctx.fillStyle = pl.isBaseline ? '#FFE14D' : '#FFF';
     ctx.font = `800 19px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.fillText(pl.co || `แผน ${i + 1}`, cx + colW / 2, tableY + 33);
   });
   ctx.textAlign = 'left';
 
-  const totals = plans.map((pl) => num(pl.prem) + num(pl.prb));
-  const minTotal = totals.length ? Math.min(...totals.filter((v) => v > 0)) : 0;
+  const totals = plans.map((pl) => round2(num(pl.prem) + num(pl.prb)));
+  const candidateTotals = plans
+    .filter((pl) => !hasBaseline || !pl.isBaseline)
+    .map((pl) => round2(num(pl.prem) + num(pl.prb)))
+    .filter((v) => v > 0);
+  const minTotal = candidateTotals.length ? Math.min(...candidateTotals) : 0;
   let rowY = tableY + 52;
   rows.forEach((r, idx) => {
     const isTotal = r.fmt === 'total';
@@ -122,7 +129,7 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
       const cx = tableX + labelW + i * colW;
       const raw = isTotal ? num(pl.prem) + num(pl.prb) : pl[r.key as keyof QuoteDraft['plans'][number]];
       const txt = r.fmt === 'm0' ? (num(raw) > 0 ? fmtMoney(num(raw), 0) : '-') : r.fmt === 'm2' || r.fmt === 'total' ? (num(raw) > 0 ? fmtMoney(num(raw), 2) : '-') : raw ? String(raw) : '-';
-      if (isTotal && minTotal > 0 && num(raw) === minTotal) {
+      if (isTotal && (!hasBaseline || !pl.isBaseline) && minTotal > 0 && num(raw) === minTotal) {
         ctx.fillStyle = '#FFE14D';
         ctx.fillRect(cx + 2, rowY + 2, colW - 4, 44);
       }
@@ -137,6 +144,47 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
     rowY += 48;
   });
 
+  if (hasBaseline) {
+    drawNeoBox(ctx, tableX, rowY, tableW, 48, '#FFFFFF', 0, 2.5);
+    ctx.fillStyle = '#111';
+    ctx.font = `800 17px ${FONT}`;
+    ctx.fillText('เทียบปีเดิม (+/-)', tableX + 16, rowY + 30);
+    plans.forEach((pl, i) => {
+      const cx = tableX + labelW + i * colW;
+      const total = totals[i];
+      if (pl.isBaseline) {
+        ctx.fillStyle = '#EAE6D9';
+        ctx.fillRect(cx + 2, rowY + 2, colW - 4, 44);
+        ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, rowY); ctx.lineTo(cx, rowY + 48); ctx.stroke();
+        ctx.fillStyle = '#111';
+        ctx.font = `800 15px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText('ปีเดิม (อ้างอิง)', cx + colW / 2, rowY + 30);
+      } else {
+        const d = round2(total - baselineTotal);
+        const pct = baselineTotal > 0 ? round2((d / baselineTotal) * 100) : 0;
+        const fill = d < 0 ? '#3CE39B' : d > 0 ? '#FF8DA6' : '#FFE14D';
+        const label =
+          Math.abs(d) < 0.005
+            ? 'เท่าเดิม (0.0%)'
+            : d < 0
+              ? `↓ ${fmtMoney(d, 0)} บ. (${pct.toFixed(1)}%)`
+              : `↑ +${fmtMoney(d, 0)} บ. (+${pct.toFixed(1)}%)`;
+        ctx.fillStyle = fill;
+        ctx.fillRect(cx + 2, rowY + 2, colW - 4, 44);
+        ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(cx, rowY); ctx.lineTo(cx, rowY + 48); ctx.stroke();
+        ctx.fillStyle = '#111';
+        ctx.font = `800 15px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(label, cx + colW / 2, rowY + 30);
+      }
+    });
+    ctx.textAlign = 'left';
+    rowY += 48;
+  }
+
   let footY = rowY + 26;
   if (draft.notes) {
     drawNeoBox(ctx, 36, footY, W - 72, 62, '#FFFFFF', 4, 3);
@@ -149,6 +197,159 @@ export async function drawQuotationCanvas(draft: QuoteDraft, settings: AppSettin
   ctx.fillText(`ผู้เสนอราคา: ${draft.agentName || settings.exec_name}`, 58, footY + 34);
   ctx.fillStyle = '#FFF'; ctx.font = `600 17px ${FONT}`;
   ctx.fillText(`เลขใบอนุญาต: ${settings.license_no || '-'}  |  โทร: ${draft.agentPhone || settings.phone || '-'}`, 58, footY + 62);
+  return canvas;
+}
+
+export async function drawRenewalComparisonCanvas(
+  payload: RenewalProposalPayload,
+  settings: AppSettings
+): Promise<HTMLCanvasElement> {
+  const logo = await loadBrandLogo();
+  const c = payload.comparison;
+  const rows: Array<{ label: string; oldTxt: string; newTxt: string; isTotal?: boolean }> = [
+    { label: 'บริษัทประกัน', oldTxt: payload.oldCo || '-', newTxt: payload.newCo || '-' },
+    {
+      label: 'ชั้น / ประเภทซ่อม',
+      oldTxt: `${payload.oldCover || '-'}${payload.oldRepair ? ` (${payload.oldRepair})` : ''}`,
+      newTxt: `${payload.newCover || '-'}${payload.newRepair ? ` (${payload.newRepair})` : ''}`
+    },
+    { label: 'ทุนซ่อม / ทรัพย์สิน', oldTxt: payload.oldAsset || '-', newTxt: payload.newAsset || '-' },
+    { label: 'เบี้ยประกันภัย', oldTxt: `${fmtMoney(c.oldPrem, 2)} บ.`, newTxt: `${fmtMoney(c.newPrem, 2)} บ.` }
+  ];
+  if (c.oldDisc > 0 || c.newDisc > 0) {
+    rows.push({
+      label: 'ส่วนลดเบี้ย',
+      oldTxt: c.oldDisc > 0 ? `-${fmtMoney(c.oldDisc, 2)} บ.` : '-',
+      newTxt: c.newDisc > 0 ? `-${fmtMoney(c.newDisc, 2)} บ.` : '-'
+    });
+  }
+  rows.push({
+    label: 'ยอดสุทธิหลังส่วนลด',
+    oldTxt: `${fmtMoney(c.oldNetPay, 2)} บ.`,
+    newTxt: `${fmtMoney(c.newNetPay, 2)} บ.`
+  });
+  if (payload.includePrb) {
+    rows.push({
+      label: 'เบี้ย พ.ร.บ.',
+      oldTxt: `${fmtMoney(c.oldPrbPrem, 2)} บ.`,
+      newTxt: `${fmtMoney(c.newPrbPrem, 2)} บ.`
+    });
+  }
+  rows.push({
+    label: payload.includePrb ? 'รวมทั้งสิ้น (ประกัน + พ.ร.บ.)' : 'รวมที่ลูกค้าจ่ายจริง',
+    oldTxt: `${fmtMoney(c.oldGrandTotal, 2)} บ.`,
+    newTxt: `${fmtMoney(c.newGrandTotal, 2)} บ.`,
+    isTotal: true
+  });
+
+  const W = 980;
+  const H = 430 + rows.length * 52 + (payload.note.trim() ? 84 : 0) + 120;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#FFFDF5';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(17,17,17,0.08)';
+  for (let gx = 20; gx < W; gx += 24) for (let gy = 20; gy < H; gy += 24) ctx.fillRect(gx, gy, 2, 2);
+
+  drawNeoBox(ctx, 36, 30, W - 72, 126, '#FFE14D', 6, 4);
+  drawLogoBox(ctx, logo, 54, 43, 100);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(172, 50, 290, 30);
+  ctx.fillStyle = '#FFE14D';
+  ctx.font = `800 15px ${FONT}`;
+  ctx.fillText('ใบเสนอต่ออายุ / RENEWAL PROPOSAL', 186, 70);
+  ctx.fillStyle = '#111';
+  ctx.font = `800 30px ${FONT}`;
+  ctx.fillText('ตอบโจทย์ประกันภัย (INSURE-HUB)', 172, 116);
+  ctx.textAlign = 'right';
+  ctx.font = `700 17px ${FONT}`;
+  ctx.fillText(`เสนอวันที่: ${fmtDateTh(todayIso())}`, W - 58, 78);
+  ctx.fillText(`ยืนยันราคาถึง: ${fmtDateTh(payload.validUntil)}`, W - 58, 108);
+  ctx.textAlign = 'left';
+
+  drawNeoBox(ctx, 36, 176, W - 72, 82, '#2DE1FC', 5, 3);
+  ctx.fillStyle = '#111';
+  ctx.font = `800 20px ${FONT}`;
+  ctx.fillText(`เรียน: คุณ${payload.custName || '-'}`, 56, 208);
+  ctx.font = `700 16px ${FONT}`;
+  ctx.fillText(
+    `รถ/รายการ: ${payload.vehicle || '-'}   |   รอบคุ้มครองใหม่: ${fmtDateTh(payload.newSd)} – ${fmtDateTh(payload.newEd)}`,
+    56,
+    238
+  );
+
+  const diffFill = c.grandDiff < -0.005 ? '#3CE39B' : c.grandDiff > 0.005 ? '#FF8DA6' : '#FFE14D';
+  drawNeoBox(ctx, 36, 278, W - 72, 80, diffFill, 5, 3);
+  ctx.fillStyle = '#111';
+  ctx.font = `700 17px ${FONT}`;
+  ctx.fillText(
+    `ยอดปีเดิม ${fmtMoney(c.oldGrandTotal, 2)} บ.  →  ปีใหม่ ${fmtMoney(c.newGrandTotal, 2)} บ.`,
+    56,
+    312
+  );
+  ctx.font = `800 22px ${FONT}`;
+  ctx.textAlign = 'right';
+  ctx.fillText(fmtDiffLabel(c.grandDiff, c.grandPct), W - 56, 325);
+  ctx.textAlign = 'left';
+
+  const tx = 36, ty = 378, tw = W - 72, labelW = 300, colW = (tw - labelW) / 2;
+  drawNeoBox(ctx, tx, ty, tw, 50, '#111111', 5, 3);
+  ctx.fillStyle = '#FFE14D';
+  ctx.font = `800 18px ${FONT}`;
+  ctx.fillText('รายการเปรียบเทียบ', tx + 18, ty + 32);
+  ctx.strokeStyle = '#FFF'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(tx + labelW, ty); ctx.lineTo(tx + labelW, ty + 50); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(tx + labelW + colW, ty); ctx.lineTo(tx + labelW + colW, ty + 50); ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FFF';
+  ctx.fillText('ปีเดิม', tx + labelW + colW / 2, ty + 32);
+  ctx.fillStyle = '#FFE14D';
+  ctx.fillText('ข้อเสนอต่ออายุใหม่', tx + labelW + colW * 1.5, ty + 32);
+  ctx.textAlign = 'left';
+
+  let ry = ty + 50;
+  rows.forEach((r, idx) => {
+    drawNeoBox(ctx, tx, ry, tw, 52, r.isTotal ? '#FFE14D' : idx % 2 === 0 ? '#FFFFFF' : '#FFF6CC', 0, 2.5);
+    ctx.fillStyle = '#111';
+    ctx.font = `${r.isTotal ? 800 : 700} 17px ${FONT}`;
+    ctx.fillText(r.label, tx + 18, ry + 32);
+    ctx.strokeStyle = '#111'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(tx + labelW, ry); ctx.lineTo(tx + labelW, ry + 52); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tx + labelW + colW, ry); ctx.lineTo(tx + labelW + colW, ry + 52); ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = `${r.isTotal ? 800 : 700} 17px ${FONT}`;
+    ctx.fillText(r.oldTxt, tx + labelW + colW / 2, ry + 32);
+    ctx.font = `${r.isTotal ? 800 : 700} ${r.isTotal ? 19 : 17}px ${FONT}`;
+    ctx.fillText(r.newTxt, tx + labelW + colW * 1.5, ry + 32);
+    ctx.textAlign = 'left';
+    ry += 52;
+  });
+
+  let fy = ry + 26;
+  if (payload.note.trim()) {
+    drawNeoBox(ctx, 36, fy, W - 72, 64, '#FFFFFF', 4, 3);
+    ctx.fillStyle = '#111';
+    ctx.font = `800 15px ${FONT}`;
+    ctx.fillText('หมายเหตุ:', 54, fy + 25);
+    ctx.font = `600 15px ${FONT}`;
+    ctx.fillText(payload.note.trim().slice(0, 100), 54, fy + 48);
+    fy += 82;
+  }
+
+  drawNeoBox(ctx, 36, fy, W - 72, 82, '#111111', 5, 3);
+  ctx.fillStyle = '#FFE14D';
+  ctx.font = `800 20px ${FONT}`;
+  ctx.fillText(`ผู้เสนอราคา: ${payload.agentName || settings.exec_name}`, 56, fy + 33);
+  ctx.fillStyle = '#FFF';
+  ctx.font = `600 17px ${FONT}`;
+  ctx.fillText(
+    `เลขใบอนุญาต: ${settings.license_no || '-'}  |  โทร: ${payload.agentPhone || settings.phone || '-'}`,
+    56,
+    fy + 61
+  );
   return canvas;
 }
 

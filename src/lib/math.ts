@@ -1,4 +1,4 @@
-import { PaymentSummary, Policy } from '../types';
+import { AppSettings, PaymentSummary, Policy, QuoteDraft } from '../types';
 
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -136,6 +136,200 @@ export function calcPayCompany(prem: number, net: number, commPct: number) {
   const commAmt = round2(num(net) * (c / 100));
   const payco = round2(num(prem) - commAmt);
   return { commPct: c, commAmt, payco };
+}
+
+export function parseSumInsured(assetText: string): number {
+  const m = String(assetText || '').match(/[\d,]+(?:\.\d+)?/);
+  return m ? Math.max(0, num(m[0])) : 0;
+}
+
+export function estimateNetFromPrem(prem: number): number {
+  const p = num(prem);
+  return p > 0 ? round2(p / 1.07428) : 0;
+}
+
+export interface RenewalComparisonInput {
+  oldPrem: number;
+  oldDisc: number;
+  oldPrbPrem: number;
+  newPrem: number;
+  newDisc: number;
+  newPrbPrem: number;
+}
+
+export interface RenewalComparisonResult {
+  oldPrem: number;
+  newPrem: number;
+  premDiff: number;
+  premPct: number;
+  oldDisc: number;
+  newDisc: number;
+  oldNetPay: number;
+  newNetPay: number;
+  netPayDiff: number;
+  netPayPct: number;
+  oldPrbPrem: number;
+  newPrbPrem: number;
+  oldGrandTotal: number;
+  newGrandTotal: number;
+  grandDiff: number;
+  grandPct: number;
+}
+
+export function calcRenewalComparison(input: RenewalComparisonInput): RenewalComparisonResult {
+  const oldPrem = round2(num(input.oldPrem));
+  const newPrem = round2(num(input.newPrem));
+  const premDiff = round2(newPrem - oldPrem);
+  const premPct = oldPrem > 0 ? round2((premDiff / oldPrem) * 100) : 0;
+
+  const oldDisc = round2(num(input.oldDisc));
+  const newDisc = round2(num(input.newDisc));
+  const oldNetPay = Math.max(0, round2(oldPrem - oldDisc));
+  const newNetPay = Math.max(0, round2(newPrem - newDisc));
+  const netPayDiff = round2(newNetPay - oldNetPay);
+  const netPayPct = oldNetPay > 0 ? round2((netPayDiff / oldNetPay) * 100) : 0;
+
+  const oldPrbPrem = round2(num(input.oldPrbPrem));
+  const newPrbPrem = round2(num(input.newPrbPrem));
+  const oldGrandTotal = round2(oldNetPay + oldPrbPrem);
+  const newGrandTotal = round2(newNetPay + newPrbPrem);
+  const grandDiff = round2(newGrandTotal - oldGrandTotal);
+  const grandPct = oldGrandTotal > 0 ? round2((grandDiff / oldGrandTotal) * 100) : 0;
+
+  return {
+    oldPrem,
+    newPrem,
+    premDiff,
+    premPct,
+    oldDisc,
+    newDisc,
+    oldNetPay,
+    newNetPay,
+    netPayDiff,
+    netPayPct,
+    oldPrbPrem,
+    newPrbPrem,
+    oldGrandTotal,
+    newGrandTotal,
+    grandDiff,
+    grandPct
+  };
+}
+
+export function fmtDiffLabel(diff: number, pct: number): string {
+  if (Math.abs(diff) < 0.005) return 'เท่าเดิม (0.0%)';
+  if (diff > 0) return `เพิ่มขึ้น +${fmtMoney(diff, 2)} บ. (+${pct.toFixed(1)}%)`;
+  return `ลดลง ${fmtMoney(Math.abs(diff), 2)} บ. (${pct.toFixed(1)}%)`;
+}
+
+export interface RenewalProposalPayload {
+  custName: string;
+  vehicle: string;
+  oldSd: string;
+  oldEd: string;
+  newSd: string;
+  newEd: string;
+  validUntil: string;
+  oldCo: string;
+  newCo: string;
+  oldCover: string;
+  newCover: string;
+  oldRepair: string;
+  newRepair: string;
+  oldAsset: string;
+  newAsset: string;
+  includePrb: boolean;
+  comparison: RenewalComparisonResult;
+  changes: Array<{ field: string; oldVal: string; newVal: string }>;
+  note: string;
+  agentName: string;
+  agentPhone: string;
+}
+
+export function buildRenewalLineText(payload: RenewalProposalPayload): string {
+  const c = payload.comparison;
+  const lines = [
+    '📋 ใบเสนอต่ออายุประกันภัย (ตอบโจทย์ประกันภัย)',
+    payload.custName ? `เรียน คุณ${payload.custName}` : '',
+    payload.vehicle ? `รถ/รายการ: ${payload.vehicle}` : '',
+    `รอบคุ้มครองใหม่: ${fmtDateTh(payload.newSd)} – ${fmtDateTh(payload.newEd)}`,
+    payload.validUntil ? `ยืนยันราคานี้ถึงวันที่: ${fmtDateTh(payload.validUntil)}` : '',
+    '--------------------',
+    `• ปีเดิม: ${payload.oldCo || '-'} | ${payload.oldCover || '-'}${payload.oldRepair ? ` ${payload.oldRepair}` : ''}${payload.oldAsset ? ` (${payload.oldAsset})` : ''}`,
+    `  เบี้ยประกัน: ${fmtMoney(c.oldPrem, 2)} บ.${c.oldDisc > 0 ? ` (ส่วนลด ${fmtMoney(c.oldDisc, 2)} บ.)` : ''}`,
+    payload.includePrb ? `  พ.ร.บ.: ${fmtMoney(c.oldPrbPrem, 2)} บ.` : '',
+    `  รวมจ่ายปีเดิม: ${fmtMoney(c.oldGrandTotal, 2)} บ.`,
+    '--------------------',
+    `• ข้อเสนอใหม่: ${payload.newCo || '-'} | ${payload.newCover || '-'}${payload.newRepair ? ` ${payload.newRepair}` : ''}${payload.newAsset ? ` (${payload.newAsset})` : ''}`,
+    `  เบี้ยประกัน: ${fmtMoney(c.newPrem, 2)} บ.${c.newDisc > 0 ? ` (ส่วนลด ${fmtMoney(c.newDisc, 2)} บ.)` : ''}`,
+    payload.includePrb ? `  พ.ร.บ.: ${fmtMoney(c.newPrbPrem, 2)} บ.` : '',
+    `  รวมจ่ายปีใหม่: ${fmtMoney(c.newGrandTotal, 2)} บ.`,
+    '--------------------',
+    `📊 สรุปส่วนต่าง: ${fmtDiffLabel(c.grandDiff, c.grandPct)}`
+  ].filter(Boolean);
+
+  if (payload.changes.length > 0) {
+    lines.push('📝 จุดที่เปลี่ยนแปลงจากปีเดิม:');
+    payload.changes.forEach((ch) => {
+      lines.push(`  - ${ch.field}: ${ch.oldVal} → ${ch.newVal}`);
+    });
+  }
+  if (payload.note.trim()) lines.push(`หมายเหตุ: ${payload.note.trim()}`);
+  lines.push(`ผู้เสนอ: ${payload.agentName || '-'}${payload.agentPhone ? ` โทร ${payload.agentPhone}` : ''}`);
+  return lines.join('\n');
+}
+
+export function buildRenewalCompareDraft(
+  oldPolicy: Policy,
+  pairedPrb: Policy | null,
+  settings: AppSettings,
+  proposed?: Partial<{ co: string; cover: string; repair: string; asset: string; prem: number; prb: number }>
+): QuoteDraft {
+  const oldCo = getCoName(oldPolicy);
+  const prbAmt = pairedPrb ? pairedPrb.prem : 0;
+  const oldSum = parseSumInsured(oldPolicy.asset);
+  const newSum = proposed?.asset !== undefined ? parseSumInsured(proposed.asset) : oldSum;
+  return {
+    sourcePolicyId: oldPolicy.id,
+    custName: oldPolicy.name,
+    vehicle: [oldPolicy.plate, oldPolicy.model].filter(Boolean).join(' • ') || oldPolicy.type,
+    validUntil: addDaysIso(todayIso(), 15),
+    agentName: settings.exec_name,
+    agentPhone: settings.phone,
+    notes: 'เปรียบเทียบเบี้ยต่ออายุกับกรมธรรม์ปีเดิม (รวมภาษีและอากรแล้ว)',
+    plans: [
+      {
+        co: `${oldCo} (ปีเดิม)`,
+        cover: oldPolicy.cover,
+        repair: oldPolicy.repair,
+        sumInsured: oldSum,
+        deductible: 0,
+        tpBody: '-',
+        tpProp: '-',
+        pa: '-',
+        med: '-',
+        bail: '-',
+        prem: round2(oldPolicy.prem),
+        prb: round2(prbAmt),
+        isBaseline: true
+      },
+      {
+        co: proposed?.co || oldCo,
+        cover: proposed?.cover ?? oldPolicy.cover,
+        repair: proposed?.repair ?? oldPolicy.repair,
+        sumInsured: newSum,
+        deductible: 0,
+        tpBody: '-',
+        tpProp: '-',
+        pa: '-',
+        med: '-',
+        bail: '-',
+        prem: round2(proposed?.prem ?? oldPolicy.prem),
+        prb: round2(proposed?.prb ?? prbAmt),
+        isBaseline: false
+      }
+    ]
+  };
 }
 
 export function calcPaymentSummary(p: Policy): PaymentSummary {

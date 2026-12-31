@@ -471,12 +471,32 @@ table.neo-table .diff-row th { background: #FFE8A3; }
 .rank-row { margin-bottom: 10px; }
 .rank-row-head { display: flex; justify-content: space-between; font-size: 13px; font-weight: 700; margin-bottom: 3px; }
 
-/* Diff picker */
+/* Diff picker & Renewal pre-decision proposal */
 .diff-item { border: 2px solid #111; background: var(--surface); padding: 10px; margin-bottom: 8px; }
 .diff-choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; }
 @media (max-width: 520px) { .diff-choices { grid-template-columns: 1fr; } }
 .diff-opt { border: 2px solid #111; padding: 8px; cursor: pointer; background: var(--bg); font-size: 13px; }
 .diff-opt.picked { background: var(--mint); box-shadow: 2px 2px 0 #111; font-weight: 700; }
+.renew-summary-card { border: var(--border); box-shadow: var(--shadow-sm); padding: 12px; }
+.renew-proposal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 2px dashed #111;
+  background: var(--cream);
+}
+.renew-quote-box {
+  font-size: 12.5px;
+  background: #FFF6CC;
+  border: 2px solid #111;
+  border-left: 7px solid #FF9F43;
+  padding: 6px 10px;
+  margin: 6px 0;
+}
+.renew-changes-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+table.neo-table tr.compare-diff-row th { background: #EDE7FF; }
+table.neo-table tr.compare-diff-row td { background: #FAF8FF; }
 
 /* Misc */
 .empty-box { border: 3px dashed #111; background: var(--cream); padding: 28px 16px; text-align: center; font-weight: 700; }

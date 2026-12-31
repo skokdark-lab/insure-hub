@@ -261,7 +261,106 @@ async function main() {
     assert.equal(remit[2].unpaidCount, 1);
   }
 
-  console.log('Pure logic assertions PASSED (9 test groups)');
+  // 10. Renewal comparison, LINE text & CompareTab draft helpers
+  {
+    assert.equal(math.parseSumInsured('ทุนซ่อม 500,000 บาท'), 500000);
+    assert.equal(math.parseSumInsured('750000'), 750000);
+    assert.equal(math.parseSumInsured('ไม่ระบุทุน'), 0);
+    assert.equal(math.estimateNetFromPrem(10742.8), 10000);
+    assert.equal(math.estimateNetFromPrem(0), 0);
+
+    const cheaper = math.calcRenewalComparison({
+      oldPrem: 15000, oldDisc: 0, oldPrbPrem: 645.21,
+      newPrem: 14000, newDisc: 500, newPrbPrem: 645.21
+    });
+    assert.equal(cheaper.premDiff, -1000);
+    assert.equal(cheaper.oldNetPay, 15000);
+    assert.equal(cheaper.newNetPay, 13500);
+    assert.equal(cheaper.netPayDiff, -1500);
+    assert.equal(cheaper.oldGrandTotal, 15645.21);
+    assert.equal(cheaper.newGrandTotal, 14145.21);
+    assert.equal(cheaper.grandDiff, -1500);
+    assert.equal(cheaper.grandPct, -9.59);
+
+    const pricier = math.calcRenewalComparison({
+      oldPrem: 10000, oldDisc: 0, oldPrbPrem: 0,
+      newPrem: 11200, newDisc: 0, newPrbPrem: 0
+    });
+    assert.equal(pricier.grandDiff, 1200);
+    assert.equal(pricier.grandPct, 12);
+
+    const same = math.calcRenewalComparison({
+      oldPrem: 10000, oldDisc: 200, oldPrbPrem: 0,
+      newPrem: 10000, newDisc: 200, newPrbPrem: 0
+    });
+    assert.equal(same.grandDiff, 0);
+    assert.equal(same.grandPct, 0);
+
+    const zeroOld = math.calcRenewalComparison({
+      oldPrem: 0, oldDisc: 0, oldPrbPrem: 0,
+      newPrem: 5000, newDisc: 0, newPrbPrem: 0
+    });
+    assert.equal(zeroOld.grandPct, 0);
+
+    assert.equal(math.fmtDiffLabel(-1500, -9.6), 'ลดลง 1,500.00 บ. (-9.6%)');
+    assert.equal(math.fmtDiffLabel(1200, 12), 'เพิ่มขึ้น +1,200.00 บ. (+12.0%)');
+    assert.equal(math.fmtDiffLabel(0, 0), 'เท่าเดิม (0.0%)');
+
+    const lineText = math.buildRenewalLineText({
+      custName: 'ทดสอบ ระบบ',
+      vehicle: '1กข 1234',
+      oldSd: '2026-01-01',
+      oldEd: '2027-01-01',
+      newSd: '2027-01-02',
+      newEd: '2028-01-02',
+      validUntil: '2026-12-31',
+      oldCo: 'เทเวศ',
+      newCo: 'กรุงเทพ',
+      oldCover: 'ป.1',
+      newCover: 'ป.1',
+      oldRepair: 'ซ่อมห้าง',
+      newRepair: 'ซ่อมอู่',
+      oldAsset: 'ทุนซ่อม 500,000 บาท',
+      newAsset: 'ทุนซ่อม 450,000 บาท',
+      includePrb: true,
+      comparison: cheaper,
+      changes: [{ field: 'บริษัทประกัน', oldVal: 'เทเวศ', newVal: 'กรุงเทพ' }],
+      note: 'เสนอพิเศษก่อนสิ้นปี',
+      agentName: 'คุณขจรศักดิ์ เอื้อเฟื้อ',
+      agentPhone: '081-000-0000'
+    });
+    assert.match(lineText, /ทดสอบ ระบบ/);
+    assert.match(lineText, /15,645\.21/);
+    assert.match(lineText, /14,145\.21/);
+    assert.match(lineText, /ลดลง 1,500\.00 บ\./);
+    assert.match(lineText, /ยืนยันราคานี้ถึงวันที่/);
+    assert.match(lineText, /บริษัทประกัน: เทเวศ → กรุงเทพ/);
+
+    const oldPol = {
+      id: 'old_1', pno: 'P-1', name: 'ลูกค้า A', phone: '', mail: '', agent: '',
+      co: 'เทเวศ', other: '', type: 'ประกันรถยนต์', cover: 'ป.1', repair: 'ซ่อมห้าง',
+      plate: '1กข 1234', model: 'Civic', asset: 'ทุนซ่อม 600,000 บาท', sd: '2026-01-01', ed: '2027-01-01',
+      net: 14000, stamp: 56, vat: 983.92, prem: 15039.92, disc: 0, comm: 15, payco: 12939.92,
+      pay: 'โอน', inst: 1, ccd: '', cca: 0, ship: 'ได้รับแล้ว', ship_via: '', ship_date: '', ship_no: '',
+      prev_id: '', next_id: '', pair_id: 'prb_1', renew_meta: null, notes: '', deleted_at: null,
+      payments: [], docs: []
+    };
+    const prbPol = { ...oldPol, id: 'prb_1', type: 'พ.ร.บ.', cover: 'พ.ร.บ.', prem: 645.21, pair_id: 'old_1' };
+    const cmpDraft = math.buildRenewalCompareDraft(oldPol, prbPol, {
+      exec_name: 'คุณขจรศักดิ์ เอื้อเฟื้อ', license_no: '', phone: '081-000-0000',
+      payee_name: '', payee_bank: '', payee_acc: '', default_comm: 15, alert_days: 45, quote_draft: null
+    }, { co: 'กรุงเทพ', prem: 13800, prb: 645.21 });
+    assert.equal(cmpDraft.sourcePolicyId, 'old_1');
+    assert.equal(cmpDraft.plans.length, 2);
+    assert.equal(cmpDraft.plans[0].isBaseline, true);
+    assert.equal(cmpDraft.plans[0].sumInsured, 600000);
+    assert.equal(cmpDraft.plans[0].prb, 645.21);
+    assert.equal(cmpDraft.plans[1].isBaseline, false);
+    assert.equal(cmpDraft.plans[1].co, 'กรุงเทพ');
+    assert.equal(cmpDraft.plans[1].prem, 13800);
+  }
+
+  console.log('Pure logic assertions PASSED (10 test groups)');
 }
 
 main()

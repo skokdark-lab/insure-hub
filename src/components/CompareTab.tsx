@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { AppSettings, QuoteDraft, QuotePlan } from '../types';
-import { addDaysIso, downloadBlob, fmtDateTh, fmtMoney, num, round2, todayIso } from '../lib/math';
+import { AppSettings, Policy, QuoteDraft, QuotePlan } from '../types';
+import { addDaysIso, downloadBlob, fmtDateTh, fmtDiffLabel, fmtMoney, num, round2, todayIso } from '../lib/math';
 import { drawQuotationCanvas } from '../lib/canvas';
 import { Modal } from './ui';
 
@@ -23,7 +23,7 @@ function makeDefaultDraft(settings: AppSettings): QuoteDraft {
   };
 }
 
-const COMPARE_ROWS: Array<{ key: keyof QuotePlan; label: string; type: 'text' | 'number'; best?: 'max' | 'min' }> = [
+const COMPARE_ROWS: Array<{ key: Exclude<keyof QuotePlan, 'isBaseline'>; label: string; type: 'text' | 'number'; best?: 'max' | 'min' }> = [
   { key: 'cover', label: 'ชั้นประกัน', type: 'text' },
   { key: 'repair', label: 'อู่/ห้าง', type: 'text' },
   { key: 'sumInsured', label: 'ทุนประกัน (บาท)', type: 'number', best: 'max' },
@@ -38,11 +38,23 @@ const COMPARE_ROWS: Array<{ key: keyof QuotePlan; label: string; type: 'text' | 
 ];
 
 export const CompareTab: React.FC<{
+  policies: Policy[];
   settings: AppSettings;
+  incomingDraft: QuoteDraft | null;
+  onConsumeIncomingDraft: () => void;
+  onAdoptPlanForRenewal: (sourcePolicy: Policy, plan: QuotePlan) => void;
   onSaveDraft: (draft: QuoteDraft) => Promise<void>;
   onToast: (msg: string, type?: 'ok' | 'err' | 'warn') => void;
-}> = ({ settings, onSaveDraft, onToast }) => {
-  const [draft, setDraft] = useState<QuoteDraft>(() => makeDefaultDraft(settings));
+}> = ({
+  policies,
+  settings,
+  incomingDraft,
+  onConsumeIncomingDraft,
+  onAdoptPlanForRenewal,
+  onSaveDraft,
+  onToast
+}) => {
+  const [draft, setDraft] = useState<QuoteDraft>(() => incomingDraft || makeDefaultDraft(settings));
   const [diffOnly, setDiffOnly] = useState(false);
   const [presentMode, setPresentMode] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -50,10 +62,18 @@ export const CompareTab: React.FC<{
   const [previewCanvas, setPreviewCanvas] = useState<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (settings.quote_draft && settings.quote_draft.plans?.length) {
+    if (incomingDraft) {
+      setDraft(incomingDraft);
+      setPresentMode(false);
+      onConsumeIncomingDraft();
+    }
+  }, [incomingDraft, onConsumeIncomingDraft]);
+
+  useEffect(() => {
+    if (!incomingDraft && !draft.sourcePolicyId && settings.quote_draft && settings.quote_draft.plans?.length) {
       setDraft(settings.quote_draft);
     }
-  }, [settings.quote_draft]);
+  }, [incomingDraft, draft.sourcePolicyId, settings.quote_draft]);
 
   function updatePlan(idx: number, key: keyof QuotePlan, value: string | number) {
     setDraft((prev) => ({
@@ -78,6 +98,21 @@ export const CompareTab: React.FC<{
     setDraft((prev) => ({ ...prev, plans: prev.plans.filter((_, i) => i !== idx) }));
   }
 
+  function exitRenewalCompareMode() {
+    setDraft((prev) => ({
+      ...prev,
+      sourcePolicyId: undefined,
+      plans: prev.plans.map((pl) => ({ ...pl, isBaseline: false }))
+    }));
+  }
+
+  const baselineIdx = draft.plans.findIndex((pl) => pl.isBaseline);
+  const baselinePlan = baselineIdx >= 0 ? draft.plans[baselineIdx] : null;
+  const baselineTotal = baselinePlan ? round2(num(baselinePlan.prem) + num(baselinePlan.prb)) : 0;
+  const sourcePolicy = draft.sourcePolicyId
+    ? policies.find((p) => p.id === draft.sourcePolicyId && !p.deleted_at) || null
+    : null;
+
   async function handleSaveCloud() {
     setSaving(true);
     try {
@@ -92,7 +127,7 @@ export const CompareTab: React.FC<{
 
   function handleCopyLine() {
     const lines = [
-      '📋 ใบเสนอราคาประกันภัย (ตอบโจทย์ประกันภัย)',
+      baselinePlan ? '📋 ใบเสนอต่ออายุเทียบหลายบริษัท (ตอบโจทย์ประกันภัย)' : '📋 ใบเสนอราคาประกันภัย (ตอบโจทย์ประกันภัย)',
       draft.custName ? `เรียน คุณ${draft.custName}` : '',
       draft.vehicle ? `รถ/รายการ: ${draft.vehicle}` : '',
       `เสนอ ณ วันที่ ${fmtDateTh(todayIso())} (ใช้ได้ถึง ${fmtDateTh(draft.validUntil)})`,
@@ -104,6 +139,11 @@ export const CompareTab: React.FC<{
       lines.push(`${i + 1}) ${pl.co || '-'} | ${pl.cover} ${pl.repair}`);
       lines.push(`   ทุนประกัน: ${fmtMoney(pl.sumInsured, 0)} บ. | เบี้ย: ${fmtMoney(pl.prem, 2)}${num(pl.prb) > 0 ? ` + พ.ร.บ. ${fmtMoney(pl.prb, 2)}` : ''}`);
       lines.push(`   รวมทั้งสิ้น: ${fmtMoney(tot, 2)} บาท`);
+      if (baselinePlan && !pl.isBaseline) {
+        const d = round2(tot - baselineTotal);
+        const pct = baselineTotal > 0 ? round2((d / baselineTotal) * 100) : 0;
+        lines.push(`   เทียบปีเดิม: ${fmtDiffLabel(d, pct)}`);
+      }
     });
     if (draft.notes) lines.push(`หมายเหตุ: ${draft.notes}`);
     lines.push(`ผู้เสนอ: ${draft.agentName} โทร ${draft.agentPhone}`);
@@ -130,8 +170,11 @@ export const CompareTab: React.FC<{
   }
 
   const totals = draft.plans.map((pl) => round2(num(pl.prem) + num(pl.prb)));
-  const positiveTotals = totals.filter((v) => v > 0);
-  const minTotal = positiveTotals.length ? Math.min(...positiveTotals) : 0;
+  const candidateTotals = draft.plans
+    .filter((pl) => !baselinePlan || !pl.isBaseline)
+    .map((pl) => round2(num(pl.prem) + num(pl.prb)))
+    .filter((v) => v > 0);
+  const minTotal = candidateTotals.length ? Math.min(...candidateTotals) : 0;
 
   return (
     <div>
@@ -150,6 +193,17 @@ export const CompareTab: React.FC<{
           </button>
         </div>
       </div>
+
+      {baselinePlan && (
+        <div className="alert-banner info mb-12">
+          <span>
+            🔄 โหมดเทียบต่ออายุเทียบปีเดิม (<strong>{baselinePlan.co}</strong>) — ยอดรวมปีเดิม <strong>{fmtMoney(baselineTotal, 2)} บ.</strong>
+          </span>
+          <button className="btn btn-sm" type="button" onClick={exitRenewalCompareMode}>
+            ออกจากโหมดเทียบต่ออายุ
+          </button>
+        </div>
+      )}
 
       <div className="card">
         <div className="form-row c3">
@@ -212,17 +266,23 @@ export const CompareTab: React.FC<{
               {draft.plans.map((pl, i) => (
                 <th key={i}>
                   {presentMode ? (
-                    pl.co || `แผน ${i + 1}`
+                    <div className="flex-gap" style={{ gap: 4 }}>
+                      <span>{pl.co || `แผน ${i + 1}`}</span>
+                      {pl.isBaseline && <span className="badge b-gray">ปีเดิม</span>}
+                    </div>
                   ) : (
                     <div className="flex-between" style={{ gap: 4 }}>
-                      <input
-                        className="input input-sm"
-                        style={{ minWidth: 110 }}
-                        value={pl.co}
-                        placeholder="บริษัท"
-                        onChange={(e) => updatePlan(i, 'co', e.target.value)}
-                      />
-                      {draft.plans.length > 1 && (
+                      <div className="flex-gap" style={{ gap: 4, flex: 1 }}>
+                        <input
+                          className="input input-sm"
+                          style={{ minWidth: 110 }}
+                          value={pl.co}
+                          placeholder="บริษัท"
+                          onChange={(e) => updatePlan(i, 'co', e.target.value)}
+                        />
+                        {pl.isBaseline && <span className="badge b-gray">ปีเดิม</span>}
+                      </div>
+                      {draft.plans.length > 1 && !pl.isBaseline && (
                         <button className="btn btn-sm btn-coral" type="button" onClick={() => removePlan(i)}>✕</button>
                       )}
                     </div>
@@ -240,6 +300,7 @@ export const CompareTab: React.FC<{
               let bestVal: number | null = null;
               if (r.best) {
                 const nums = draft.plans
+                  .filter((pl) => !baselinePlan || !pl.isBaseline)
                   .map((pl) => num(pl[r.key]))
                   .filter((v) => (r.key === 'deductible' ? true : v > 0));
                 if (nums.length) {
@@ -253,7 +314,11 @@ export const CompareTab: React.FC<{
                   {draft.plans.map((pl, i) => {
                     const v = pl[r.key];
                     const isBest = Boolean(
-                      r.best && bestVal !== null && num(v) === bestVal && (r.key === 'deductible' || num(v) > 0)
+                      r.best &&
+                      (!baselinePlan || !pl.isBaseline) &&
+                      bestVal !== null &&
+                      num(v) === bestVal &&
+                      (r.key === 'deductible' || num(v) > 0)
                     );
                     return (
                       <td key={i} className={isBest ? 'is-best' : undefined}>
@@ -279,12 +344,58 @@ export const CompareTab: React.FC<{
             })}
             <tr style={{ background: '#FFE14D' }}>
               <th>รวมทั้งสิ้น (ประกัน + พ.ร.บ.)</th>
-              {totals.map((t, i) => (
-                <td key={i} className={minTotal > 0 && t === minTotal ? 'is-best fw-800' : 'fw-800'} style={{ fontSize: 15 }}>
-                  {fmtMoney(t, 2)} บ.
-                </td>
-              ))}
+              {totals.map((t, i) => {
+                const isBestTotal = (!baselinePlan || !draft.plans[i].isBaseline) && minTotal > 0 && t === minTotal;
+                return (
+                  <td key={i} className={isBestTotal ? 'is-best fw-800' : 'fw-800'} style={{ fontSize: 15 }}>
+                    {fmtMoney(t, 2)} บ.
+                  </td>
+                );
+              })}
             </tr>
+            {baselinePlan && (
+              <tr className="compare-diff-row">
+                <th>เทียบกับปีเดิม (+/-)</th>
+                {draft.plans.map((pl, i) => {
+                  if (pl.isBaseline) {
+                    return (
+                      <td key={i} style={{ background: '#EAE6D9', fontWeight: 700 }}>
+                        เกณฑ์อ้างอิง (ปีเดิม)
+                      </td>
+                    );
+                  }
+                  const d = round2(totals[i] - baselineTotal);
+                  const pct = baselineTotal > 0 ? round2((d / baselineTotal) * 100) : 0;
+                  const cls = d < -0.005 ? 'b-paid' : d > 0.005 ? 'b-unpaid' : 'b-partial';
+                  const prefix = d < -0.005 ? '↓ ' : d > 0.005 ? '↑ ' : '';
+                  return (
+                    <td key={i}>
+                      <span className={`badge ${cls}`}>{prefix}{fmtDiffLabel(d, pct)}</span>
+                    </td>
+                  );
+                })}
+              </tr>
+            )}
+            {baselinePlan && !presentMode && sourcePolicy && !sourcePolicy.next_id && (
+              <tr>
+                <th>ต่ออายุจากแผนนี้</th>
+                {draft.plans.map((pl, i) => (
+                  <td key={i}>
+                    {pl.isBaseline ? (
+                      <span className="tiny">แผนปีก่อน</span>
+                    ) : (
+                      <button
+                        className="btn btn-sm btn-mint btn-block"
+                        type="button"
+                        onClick={() => onAdoptPlanForRenewal(sourcePolicy, pl)}
+                      >
+                        ✓ ใช้แผนนี้ต่ออายุจริง
+                      </button>
+                    )}
+                  </td>
+                ))}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>

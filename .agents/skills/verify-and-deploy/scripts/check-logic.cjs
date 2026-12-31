@@ -1,0 +1,196 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const ROOT = process.cwd();
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'insurehub-logic-'));
+
+function resolveEsbuildBinary() {
+  const winBin = path.join(ROOT, 'node_modules', '@esbuild', 'win32-x64', 'esbuild.exe');
+  if (fs.existsSync(winBin)) return winBin;
+  const localBin = path.join(ROOT, 'node_modules', '.bin', 'esbuild');
+  if (fs.existsSync(localBin)) return localBin;
+  return null;
+}
+
+function bundleModule(entryRel, outName) {
+  const outFile = path.join(tmpDir, outName);
+  const bin = resolveEsbuildBinary();
+  if (bin) {
+    execFileSync(bin, [
+      path.join(ROOT, entryRel),
+      '--bundle',
+      '--format=esm',
+      '--platform=node',
+      `--outfile=${outFile}`
+    ], { stdio: 'pipe' });
+  } else {
+    const esbuild = require('esbuild');
+    esbuild.buildSync({
+      entryPoints: [path.join(ROOT, entryRel)],
+      bundle: true,
+      format: 'esm',
+      platform: 'node',
+      outfile: outFile
+    });
+  }
+  return outFile;
+}
+
+async function main() {
+  const mathOut = bundleModule('src/lib/math.ts', 'math.mjs');
+  const csvOut = bundleModule('src/lib/csvImport.ts', 'csvImport.mjs');
+
+  const math = await import(pathToFileURL(mathOut).href);
+  const csv = await import(pathToFileURL(csvOut).href);
+
+  // 1. calcStampAndVat
+  {
+    assert.deepEqual(math.calcStampAndVat(0), { net: 0, stamp: 0, vat: 0, prem: 0 });
+    assert.deepEqual(math.calcStampAndVat(1000), { net: 1000, stamp: 4, vat: 70.28, prem: 1074.28 });
+    assert.deepEqual(math.calcStampAndVat(1001), { net: 1001, stamp: 5, vat: 70.42, prem: 1076.42 });
+    assert.deepEqual(math.calcStampAndVat('1,000'), { net: 1000, stamp: 4, vat: 70.28, prem: 1074.28 });
+  }
+
+  // 2. calcPayCompany (0-20% clamp)
+  {
+    assert.deepEqual(math.calcPayCompany(1074.28, 1000, 15), { commPct: 15, commAmt: 150, payco: 924.28 });
+    assert.deepEqual(math.calcPayCompany(1074.28, 1000, 0), { commPct: 0, commAmt: 0, payco: 1074.28 });
+    assert.deepEqual(math.calcPayCompany(1074.28, 1000, 20), { commPct: 20, commAmt: 200, payco: 874.28 });
+    assert.deepEqual(math.calcPayCompany(1074.28, 1000, 35), { commPct: 20, commAmt: 200, payco: 874.28 });
+    assert.deepEqual(math.calcPayCompany(1074.28, 1000, -5), { commPct: 0, commAmt: 0, payco: 1074.28 });
+  }
+
+  // 3. calcPaymentSummary (unpaid, partial, paid, voided, 0-baht)
+  {
+    const base = { prem: 10000, disc: 500, payments: [] };
+    assert.equal(math.calcPaymentSummary(base).status, 'unpaid');
+    assert.equal(math.calcPaymentSummary(base).netDue, 9500);
+
+    const partial = { ...base, payments: [{ amount: 4000, voided_at: null }] };
+    const ps1 = math.calcPaymentSummary(partial);
+    assert.equal(ps1.status, 'partial');
+    assert.equal(ps1.remaining, 5500);
+    assert.equal(ps1.activeCount, 1);
+
+    const paid = { ...base, payments: [{ amount: 4000, voided_at: null }, { amount: 5500, voided_at: null }] };
+    assert.equal(math.calcPaymentSummary(paid).status, 'paid');
+    assert.equal(math.calcPaymentSummary(paid).remaining, 0);
+
+    const voided = { ...base, payments: [{ amount: 4000, voided_at: null }, { amount: 5500, voided_at: '2026-12-01T00:00:00Z' }] };
+    const psVoid = math.calcPaymentSummary(voided);
+    assert.equal(psVoid.status, 'partial');
+    assert.equal(psVoid.remaining, 5500);
+    assert.equal(psVoid.activeCount, 1);
+
+    const zero = { prem: 0, disc: 0, payments: [] };
+    assert.equal(math.calcPaymentSummary(zero).status, 'unpaid');
+    assert.equal(math.calcPaymentSummary({ prem: 0, disc: 0, payments: [{ amount: 0, voided_at: null }] }).status, 'paid');
+  }
+
+  // 4. parsePolicyText (BE->CE conversion & Thai fields)
+  {
+    const sample = 'บริษัท เทเวศประกันภัย\nผู้เอาประกัน: ทดสอบ ระบบ\nทะเบียน: 1กข 1234 กทม\nเลขที่กรมธรรม์: DV-69-0001\nชั้น 1 ซ่อมห้าง\nคุ้มครอง 01/01/2569 ถึง 01/01/2570\nทุนประกัน 500,000\nเบี้ยสุทธิ 10,000\nอากร 40\nVAT 702.80\nรวมเป็นเงิน 10,742.80\nโทร 081-000-0000';
+    const parsed = math.parsePolicyText(sample);
+    assert.equal(parsed.co, 'เทเวศ');
+    assert.equal(parsed.cover, 'ป.1');
+    assert.equal(parsed.repair, 'ซ่อมห้าง');
+    assert.equal(parsed.sd, '2026-01-01');
+    assert.equal(parsed.ed, '2027-01-01');
+    assert.equal(parsed.net, 10000);
+    assert.equal(parsed.prem, 10742.8);
+    assert.equal(parsed.phone, '081-000-0000');
+  }
+
+  // 5. policiesToCsv (UTF-8 BOM & quoting)
+  {
+    const out = math.policiesToCsv([{
+      id: 't1', pno: 'P-1', name: 'ทดสอบ "A"', phone: '', mail: '', agent: '',
+      co: 'เทเวศ', other: '', type: 'ประกันรถยนต์', cover: 'ป.1', repair: 'ซ่อมอู่',
+      plate: '1กข 1111', model: '', asset: '', sd: '2026-01-01', ed: '2027-01-01',
+      net: 1000, stamp: 4, vat: 70.28, prem: 1074.28, disc: 0, comm: 15, payco: 924.28,
+      pay: 'โอน', inst: 1, ccd: '', cca: 0, ship: 'ยังไม่ส่ง', ship_via: '', ship_date: '', ship_no: '',
+      prev_id: '', next_id: '', pair_id: '', renew_meta: null, notes: '', deleted_at: null,
+      payments: [{ id: 'p1', policy_id: 't1', pay_date: '2026-01-01', amount: 500, method: 'โอน', note: '', slip_path: '', voided_at: null }],
+      docs: []
+    }]);
+    assert.equal(out.charCodeAt(0), 0xFEFF);
+    assert.match(out, /"ทดสอบ ""A"""/);
+    assert.match(out, /"ชำระบางส่วน"/);
+  }
+
+  // 6. parseInsureHubCsv (synthetic 40-col fixture covering all normalization rules)
+  {
+    const headers = [
+      'เลขที่กรมธรรม์','ชื่อลูกค้า','เบอร์โทร','ที่อยู่ส่งเอกสาร','ตัวแทน','ประเภท','บริษัท','บริษัท (ระบุเอง)',
+      'ชั้นประกัน','ประเภทซ่อม','ทะเบียน','ยี่ห้อ/รุ่น','ทรัพย์สิน/รถยนต์','เริ่มคุ้มครอง','หมดอายุ','ทุนซ่อมตัวรถ',
+      'เบี้ยสุทธิ','อากร','ภาษี','ส่วนลดเบี้ย','เบี้ยรวมเป็นเงิน','ค่าคอม %','ชำระบริษัท','วิธีชำระ','ชำระครบแล้ว',
+      'จำนวนงวด','ชำระแล้ว (งวด)','วันที่ตัดบัตร','จำนวนที่ตัดบัตร','สถานะส่งเอกสาร','ส่งทาง','วันที่ส่ง','เลขพัสดุ',
+      'ไฟล์แนบ','ต่ออายุจาก (id)','ต่ออายุเป็น (id)','รหัสในระบบ (id)','รหัสในคลาวด์','แก้ไขล่าสุด (คลาวด์)','ที่ตั้งทรัพย์สิน (อัคคีภัย)'
+    ];
+    const mkRow = (obj) => headers.map((h) => (obj[h] ?? '')).join(',');
+    const header = headers.join(',');
+    const r1 = mkRow({ 'เลขที่กรมธรรม์': 'A-01', 'ชื่อลูกค้า': 'ลูกค้า ทดสอบ 1', 'เบอร์โทร': '0800000001', 'ตัวแทน': 'ตัวแทน1', 'ประเภท': 'ประกันรถยนต์', 'บริษัท': 'กรุงเทพ', 'ชั้นประกัน': 'ป.1', 'ประเภทซ่อม': 'อู่', 'ทะเบียน': '1กข-1234 กท', 'ทรัพย์สิน/รถยนต์': '1กข-1234 กท (-)', 'เริ่มคุ้มครอง': '2026-01-01', 'หมดอายุ': '2027-01-01', 'ทุนซ่อมตัวรถ': '500000', 'เบี้ยสุทธิ': '10000', 'อากร': '40', 'ภาษี': '702.80', 'ส่วนลดเบี้ย': '0', 'เบี้ยรวมเป็นเงิน': '10742.80', 'ค่าคอม %': '15', 'วิธีชำระ': 'โอน', 'ชำระครบแล้ว': 'ใช่', 'สถานะส่งเอกสาร': 'ลูกค้าได้รับแล้ว', 'ส่งทาง': 'ไปรษณีย์', 'วันที่ส่ง': '2026-01-02', 'ไฟล์แนบ': 'car:img1.jpg', 'ต่ออายุเป็น (id)': 'rn_new', 'รหัสในระบบ (id)': 'id_a1', 'รหัสในคลาวด์': 'id_a1' });
+    const r2 = mkRow({ 'เลขที่กรมธรรม์': 'PRB-01', 'ชื่อลูกค้า': 'ลูกค้า ทดสอบ 1', 'เบอร์โทร': '0800000001', 'ตัวแทน': 'ตัวแทน1', 'ประเภท': 'พ.ร.บ.', 'บริษัท': 'กรุงเทพ', 'ทะเบียน': '1กข 1234 กท', 'ทรัพย์สิน/รถยนต์': '1กข 1234 กท (-)', 'เริ่มคุ้มครอง': '2026-01-01', 'หมดอายุ': '2027-01-01', 'เบี้ยสุทธิ': '600', 'อากร': '3', 'ภาษี': '42.21', 'ส่วนลดเบี้ย': '0', 'เบี้ยรวมเป็นเงิน': '645.21', 'ค่าคอม %': '12', 'วิธีชำระ': 'ยังไม่ชำระ', 'สถานะส่งเอกสาร': 'ส่งแล้ว', 'วันที่ส่ง': '2026-01-02', 'รหัสในระบบ (id)': 'id_prb1', 'รหัสในคลาวด์': 'id_prb1' });
+    const r3 = mkRow({ 'เลขที่กรมธรรม์': 'F-01', 'ชื่อลูกค้า': 'ลูกค้า ทดสอบ 2', 'เบอร์โทร': '0800000002', 'ตัวแทน': 'ตัวแทน1', 'ประเภท': 'ประกันอัคคีภัย', 'บริษัท': 'เทเวศ', 'ทรัพย์สิน/รถยนต์': 'ที่ตั้งบ้าน', 'เริ่มคุ้มครอง': '2026-01-01', 'หมดอายุ': '2027-01-01', 'ทุนซ่อมตัวรถ': '2000000', 'เบี้ยสุทธิ': '2000', 'อากร': '8', 'ภาษี': '140.56', 'ส่วนลดเบี้ย': '0', 'เบี้ยรวมเป็นเงิน': '2148.56', 'ค่าคอม %': '17', 'วิธีชำระ': 'โอน', 'ชำระครบแล้ว': 'ใช่', 'สถานะส่งเอกสาร': 'ลูกค้าได้รับแล้ว', 'รหัสในระบบ (id)': 'id_f1', 'รหัสในคลาวด์': 'id_f1', 'ที่ตั้งทรัพย์สิน (อัคคีภัย)': '99 หมู่ 1 ต.ทดสอบ' });
+    const r4 = mkRow({ 'เลขที่กรมธรรม์': 'A-02', 'ชื่อลูกค้า': 'ลูกค้า ทดสอบ 1', 'เบอร์โทร': '0800000001', 'ตัวแทน': 'ตัวแทน1', 'ประเภท': 'ประกันรถยนต์', 'บริษัท': 'บริษัทนอก', 'ชั้นประกัน': 'ป.2+', 'ประเภทซ่อม': 'ห้าง', 'ทะเบียน': '2ขค-9999 กท', 'ทรัพย์สิน/รถยนต์': '2ขค-9999 กท (-)', 'เริ่มคุ้มครอง': '2027-01-01', 'หมดอายุ': '2028-01-01', 'ทุนซ่อมตัวรถ': '300000', 'เบี้ยสุทธิ': '6000', 'อากร': '24', 'ภาษี': '421.68', 'ส่วนลดเบี้ย': '0', 'เบี้ยรวมเป็นเงิน': '6445.68', 'ค่าคอม %': '15', 'วิธีชำระ': 'ผ่อนชำระ', 'จำนวนงวด': '4', 'ชำระแล้ว (งวด)': '1', 'ต่ออายุจาก (id)': 'id_a1', 'รหัสในระบบ (id)': 'rn_new', 'รหัสในคลาวด์': 'rn_new' });
+    const fixture = '\uFEFF' + [header, r1, r2, r3, r4].join('\r\n');
+
+    const { rows, summary } = csv.parseInsureHubCsv(fixture);
+    assert.equal(summary.total, 4);
+    assert.equal(summary.paid, 2);
+    assert.equal(summary.open, 2);
+    assert.equal(summary.pairedCount, 2);
+    assert.equal(summary.renewLinks, 2);
+    assert.equal(summary.withAttachments, 1);
+
+    const byId = Object.fromEntries(rows.map((r) => [r.policy.id, r]));
+    assert.equal(byId.id_a1.policy.repair, 'ซ่อมอู่');
+    assert.equal(byId.id_a1.policy.ship, 'ได้รับแล้ว');
+    assert.equal(byId.id_a1.policy.payco, 9242.8);
+    assert.equal(byId.id_a1.policy.pair_id, 'id_prb1');
+    assert.equal(byId.id_prb1.policy.pair_id, 'id_a1');
+    assert.equal(byId.id_prb1.policy.pay, 'โอน');
+    assert.equal(byId.id_prb1.payment, null);
+    assert.match(byId.id_a1.policy.notes, /\[ไฟล์แนบเดิม: car:img1\.jpg\]/);
+    assert.equal(byId.id_f1.policy.type, 'อัคคีภัย');
+    assert.equal(byId.id_f1.policy.plate, '');
+    assert.equal(byId.id_f1.policy.model, '99 หมู่ 1 ต.ทดสอบ');
+    assert.equal(byId.rn_new.policy.co, 'อื่นๆ');
+    assert.equal(byId.rn_new.policy.other, 'บริษัทนอก');
+    assert.equal(byId.rn_new.policy.repair, 'ซ่อมห้าง');
+    assert.equal(byId.rn_new.payment.amount, 1611.42);
+
+    assert.throws(() => csv.parseInsureHubCsv(header), /ไม่มีข้อมูล/);
+  }
+
+  // 7. parseInsureHubCsv (synthetic 17-col legacy format)
+  {
+    const legacy17 = [
+      '"เลขที่กรมธรรม์","ลูกค้า","โทร","ประเภท","ความคุ้มครอง","บริษัท","ตัวแทน","ทรัพย์สิน/รถ","เริ่มคุ้มครอง","หมดอายุ","เบี้ยประกัน","ทุนซ่อมตัวรถ","วิธีชำระ","สถานะชำระ","งวดทั้งหมด","ชำระแล้ว (งวด)","ที่อยู่ส่งเอกสาร"',
+      '"7001","ลูกค้าเก่า","0899999999","ประกันรถยนต์","ป.1","กรุงเทพ","สมชาย","1กก-999 กท (-)","2026-02-01","2027-02-01","12000","500000","ยังไม่ชำระ","ค้างชำระ","","","ที่อยู่ทดสอบ"'
+    ].join('\n');
+    const { rows, summary } = csv.parseInsureHubCsv(legacy17);
+    assert.equal(summary.total, 1);
+    assert.equal(summary.open, 1);
+    assert.equal(rows[0].policy.plate, '1กก-999 กท');
+    assert.equal(rows[0].policy.pay, 'โอน');
+    assert.equal(rows[0].policy.asset, 'ทุนซ่อม 500,000 บาท');
+  }
+
+  console.log('Pure logic assertions PASSED (7 test groups)');
+}
+
+main()
+  .catch((err) => {
+    console.error('Pure logic assertions FAILED:', err);
+    process.exit(1);
+  })
+  .finally(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
